@@ -1,0 +1,16 @@
+node_modules/
+npm-debug.log*
+.env
+*.log
+coverage/
+dist/
+.DS_Store
+.idea/
+.vscode/
+
+# Go
+services/auctions-service/bin/
+services/auctions-service/tmp/
+
+# Docker secrets gerados localmente
+secrets/
