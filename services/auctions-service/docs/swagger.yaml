@@ -1,0 +1,434 @@
+basePath: /
+definitions:
+  httperr.Error:
+    properties:
+      error:
+        type: string
+    type: object
+  models.Auction:
+    properties:
+      bidCount:
+        type: integer
+      closedAt:
+        type: string
+      createdAt:
+        type: string
+      currentPrice:
+        type: number
+      endsAt:
+        type: string
+      highestBidderId:
+        type: integer
+      id:
+        type: integer
+      itemId:
+        type: string
+      minIncrement:
+        type: number
+      sellerId:
+        type: integer
+      startingPrice:
+        type: number
+      status:
+        type: string
+      title:
+        type: string
+      updatedAt:
+        type: string
+    type: object
+  models.Bid:
+    properties:
+      amount:
+        type: number
+      auctionId:
+        type: integer
+      bidderId:
+        type: integer
+      createdAt:
+        type: string
+      id:
+        type: integer
+    type: object
+  services.AuctionDetail:
+    properties:
+      bidCount:
+        type: integer
+      closedAt:
+        type: string
+      createdAt:
+        type: string
+      currentPrice:
+        type: number
+      endsAt:
+        type: string
+      highestBid:
+        $ref: '#/definitions/models.Bid'
+      highestBidderId:
+        type: integer
+      id:
+        type: integer
+      itemId:
+        type: string
+      minIncrement:
+        type: number
+      sellerId:
+        type: integer
+      startingPrice:
+        type: number
+      status:
+        type: string
+      title:
+        type: string
+      updatedAt:
+        type: string
+    type: object
+  services.BidResult:
+    properties:
+      auction:
+        $ref: '#/definitions/models.Auction'
+      bid:
+        $ref: '#/definitions/models.Bid'
+      extended:
+        type: boolean
+    type: object
+  services.CreateAuctionInput:
+    properties:
+      endsAt:
+        type: string
+      itemId:
+        type: string
+      minIncrement:
+        type: number
+      startingPrice:
+        type: number
+    required:
+    - endsAt
+    - itemId
+    - minIncrement
+    - startingPrice
+    type: object
+  services.PlaceBidInput:
+    properties:
+      amount:
+        type: number
+    required:
+    - amount
+    type: object
+  services.UpdateAuctionInput:
+    properties:
+      endsAt:
+        type: string
+      minIncrement:
+        type: number
+      startingPrice:
+        type: number
+    type: object
+host: localhost:8080
+info:
+  contact: {}
+  description: Ciclo de vida dos leilões, licitações, prolongamento anti-sniping,
+    fecho automático e leilões seguidos.
+  title: SecondHammer - Auctions Service
+  version: 0.1.0
+paths:
+  /api/auctions:
+    get:
+      parameters:
+      - description: active | closed | cancelled | settled | unpaid
+        in: query
+        name: status
+        type: string
+      - description: id do vendedor
+        in: query
+        name: sellerId
+        type: integer
+      - description: data mínima de fim (RFC3339)
+        in: query
+        name: endsFrom
+        type: string
+      - description: data máxima de fim (RFC3339)
+        in: query
+        name: endsTo
+        type: string
+      - default: 1
+        description: página
+        in: query
+        name: page
+        type: integer
+      - default: 20
+        description: resultados por página
+        in: query
+        name: limit
+        type: integer
+      produces:
+      - application/json
+      responses:
+        "200":
+          description: OK
+          schema:
+            items:
+              $ref: '#/definitions/models.Auction'
+            type: array
+        "400":
+          description: Bad Request
+          schema:
+            $ref: '#/definitions/httperr.Error'
+      summary: Listar leilões, com filtros por estado e data
+      tags:
+      - Auctions
+    post:
+      consumes:
+      - application/json
+      parameters:
+      - description: Dados do leilão
+        in: body
+        name: body
+        required: true
+        schema:
+          $ref: '#/definitions/services.CreateAuctionInput'
+      produces:
+      - application/json
+      responses:
+        "201":
+          description: Created
+          schema:
+            $ref: '#/definitions/models.Auction'
+        "400":
+          description: Bad Request
+          schema:
+            $ref: '#/definitions/httperr.Error'
+        "401":
+          description: Unauthorized
+          schema:
+            $ref: '#/definitions/httperr.Error'
+        "403":
+          description: Forbidden
+          schema:
+            $ref: '#/definitions/httperr.Error'
+        "409":
+          description: Conflict
+          schema:
+            $ref: '#/definitions/httperr.Error'
+        "503":
+          description: Service Unavailable
+          schema:
+            $ref: '#/definitions/httperr.Error'
+      security:
+      - BearerAuth: []
+      summary: Criar um leilão para um artigo próprio
+      tags:
+      - Auctions
+  /api/auctions/{id}:
+    delete:
+      parameters:
+      - description: id do leilão
+        in: path
+        name: id
+        required: true
+        type: integer
+      responses:
+        "204":
+          description: No Content
+        "403":
+          description: Forbidden
+          schema:
+            $ref: '#/definitions/httperr.Error'
+        "404":
+          description: Not Found
+          schema:
+            $ref: '#/definitions/httperr.Error'
+        "409":
+          description: Conflict
+          schema:
+            $ref: '#/definitions/httperr.Error'
+      security:
+      - BearerAuth: []
+      summary: Cancelar um leilão ainda sem licitações
+      tags:
+      - Auctions
+    get:
+      parameters:
+      - description: id do leilão
+        in: path
+        name: id
+        required: true
+        type: integer
+      produces:
+      - application/json
+      responses:
+        "200":
+          description: OK
+          schema:
+            $ref: '#/definitions/services.AuctionDetail'
+        "404":
+          description: Not Found
+          schema:
+            $ref: '#/definitions/httperr.Error'
+      summary: Consultar um leilão e a licitação mais alta
+      tags:
+      - Auctions
+    patch:
+      consumes:
+      - application/json
+      parameters:
+      - description: id do leilão
+        in: path
+        name: id
+        required: true
+        type: integer
+      - description: Campos a alterar
+        in: body
+        name: body
+        required: true
+        schema:
+          $ref: '#/definitions/services.UpdateAuctionInput'
+      produces:
+      - application/json
+      responses:
+        "200":
+          description: OK
+          schema:
+            $ref: '#/definitions/models.Auction'
+        "400":
+          description: Bad Request
+          schema:
+            $ref: '#/definitions/httperr.Error'
+        "403":
+          description: Forbidden
+          schema:
+            $ref: '#/definitions/httperr.Error'
+        "404":
+          description: Not Found
+          schema:
+            $ref: '#/definitions/httperr.Error'
+        "409":
+          description: Conflict
+          schema:
+            $ref: '#/definitions/httperr.Error'
+      security:
+      - BearerAuth: []
+      summary: Alterar um leilão ainda sem licitações
+      tags:
+      - Auctions
+  /api/auctions/{id}/bids:
+    get:
+      parameters:
+      - description: id do leilão
+        in: path
+        name: id
+        required: true
+        type: integer
+      - default: 1
+        description: página
+        in: query
+        name: page
+        type: integer
+      - default: 20
+        description: resultados por página
+        in: query
+        name: limit
+        type: integer
+      produces:
+      - application/json
+      responses:
+        "200":
+          description: OK
+          schema:
+            items:
+              $ref: '#/definitions/models.Bid'
+            type: array
+        "404":
+          description: Not Found
+          schema:
+            $ref: '#/definitions/httperr.Error'
+      summary: Consultar o histórico de licitações
+      tags:
+      - Bids
+    post:
+      consumes:
+      - application/json
+      description: |-
+        O valor tem de ser igual ou superior ao preço atual mais o incremento mínimo.
+        Uma licitação nos dois minutos finais prolonga o leilão por mais dois minutos.
+      parameters:
+      - description: id do leilão
+        in: path
+        name: id
+        required: true
+        type: integer
+      - description: Valor da licitação
+        in: body
+        name: body
+        required: true
+        schema:
+          $ref: '#/definitions/services.PlaceBidInput'
+      produces:
+      - application/json
+      responses:
+        "201":
+          description: Created
+          schema:
+            $ref: '#/definitions/services.BidResult'
+        "400":
+          description: Bad Request
+          schema:
+            $ref: '#/definitions/httperr.Error'
+        "403":
+          description: Forbidden
+          schema:
+            $ref: '#/definitions/httperr.Error'
+        "404":
+          description: Not Found
+          schema:
+            $ref: '#/definitions/httperr.Error'
+        "409":
+          description: Conflict
+          schema:
+            $ref: '#/definitions/httperr.Error'
+      security:
+      - BearerAuth: []
+      summary: Licitar num leilão ativo
+      tags:
+      - Bids
+  /api/auctions/{id}/watch:
+    delete:
+      parameters:
+      - description: id do leilão
+        in: path
+        name: id
+        required: true
+        type: integer
+      responses:
+        "204":
+          description: No Content
+      security:
+      - BearerAuth: []
+      summary: Deixar de seguir um leilão
+      tags:
+      - Watchlist
+    put:
+      parameters:
+      - description: id do leilão
+        in: path
+        name: id
+        required: true
+        type: integer
+      responses:
+        "204":
+          description: No Content
+        "404":
+          description: Not Found
+          schema:
+            $ref: '#/definitions/httperr.Error'
+      security:
+      - BearerAuth: []
+      summary: Seguir um leilão
+      tags:
+      - Watchlist
+securityDefinitions:
+  BearerAuth:
+    description: Token JWT no formato "Bearer <token>"
+    in: header
+    name: Authorization
+    type: apiKey
+swagger: "2.0"
