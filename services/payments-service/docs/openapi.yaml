@@ -1,0 +1,160 @@
+openapi: 3.0.3
+info:
+  title: SecondHammer - Payments Service
+  version: 0.1.0
+  description: |
+    Encomendas criadas automaticamente quando um leilão termina com vencedor
+    (evento `auction.closed`) e pagamento simulado. Prazo de pagamento: 48 horas.
+servers:
+  - url: http://localhost:8080
+    description: API Gateway
+security:
+  - bearerAuth: []
+tags:
+  - name: Orders
+components:
+  securitySchemes:
+    bearerAuth:
+      type: http
+      scheme: bearer
+      bearerFormat: JWT
+  parameters:
+    Id:
+      name: id
+      in: path
+      required: true
+      schema: { type: integer }
+  schemas:
+    Order:
+      type: object
+      properties:
+        id: { type: integer }
+        auctionId: { type: string }
+        itemId: { type: string }
+        buyerId: { type: integer }
+        sellerId: { type: integer }
+        amount: { type: number, example: 125.5 }
+        status: { type: string, enum: [pending, paid, shipped, expired, cancelled] }
+        dueAt: { type: string, format: date-time }
+        paidAt: { type: string, format: date-time, nullable: true }
+        shippedAt: { type: string, format: date-time, nullable: true }
+        createdAt: { type: string, format: date-time }
+        updatedAt: { type: string, format: date-time }
+    Payment:
+      type: object
+      properties:
+        id: { type: integer }
+        orderId: { type: integer }
+        amount: { type: number }
+        method: { type: string, enum: [card, mbway, multibanco] }
+        reference: { type: string, example: SIM-0b8f9c1e-1d2a-4c55-9f0e-6a3b2c1d4e5f }
+        createdAt: { type: string, format: date-time }
+    Error:
+      type: object
+      properties:
+        error: { type: string }
+  responses:
+    BadRequest:
+      description: Pedido inválido
+      content:
+        application/json:
+          schema: { $ref: '#/components/schemas/Error' }
+    Unauthorized:
+      description: Não autenticado
+    Forbidden:
+      description: Sem permissão
+    NotFound:
+      description: Encomenda não encontrada
+    Conflict:
+      description: O estado da encomenda não permite a operação
+paths:
+  /api/orders:
+    get:
+      tags: [Orders]
+      summary: Listar as encomendas do utilizador
+      parameters:
+        - name: role
+          in: query
+          description: listar como comprador (por omissão) ou como vendedor
+          schema: { type: string, enum: [buyer, seller], default: buyer }
+        - { name: status, in: query, schema: { type: string } }
+        - { name: page, in: query, schema: { type: integer, default: 1 } }
+        - { name: limit, in: query, schema: { type: integer, default: 20 } }
+      responses:
+        '200':
+          description: Encomendas
+          content:
+            application/json:
+              schema: { type: array, items: { $ref: '#/components/schemas/Order' } }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+  /api/orders/{id}:
+    parameters:
+      - $ref: '#/components/parameters/Id'
+    get:
+      tags: [Orders]
+      summary: Consultar uma encomenda
+      responses:
+        '200':
+          description: Encomenda
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/Order' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '404': { $ref: '#/components/responses/NotFound' }
+    patch:
+      tags: [Orders]
+      summary: Marcar uma encomenda paga como enviada (vendedor)
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [status]
+              properties:
+                status: { type: string, enum: [shipped] }
+      responses:
+        '200':
+          description: Encomenda enviada
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/Order' }
+        '400': { $ref: '#/components/responses/BadRequest' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '409': { $ref: '#/components/responses/Conflict' }
+    delete:
+      tags: [Orders]
+      summary: Anular uma encomenda não paga (admin)
+      responses:
+        '204': { description: Encomenda anulada }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '404': { $ref: '#/components/responses/NotFound' }
+        '409': { $ref: '#/components/responses/Conflict' }
+  /api/orders/{id}/payments:
+    parameters:
+      - $ref: '#/components/parameters/Id'
+    post:
+      tags: [Orders]
+      summary: Pagar uma encomenda (simulado)
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [method]
+              properties:
+                method: { type: string, enum: [card, mbway, multibanco] }
+      responses:
+        '201':
+          description: Pagamento registado
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  order: { $ref: '#/components/schemas/Order' }
+                  payment: { $ref: '#/components/schemas/Payment' }
+        '400': { $ref: '#/components/responses/BadRequest' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '409': { $ref: '#/components/responses/Conflict' }
