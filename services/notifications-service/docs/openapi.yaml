@@ -1,0 +1,147 @@
+openapi: 3.0.3
+info:
+  title: SecondHammer - Notifications Service
+  version: 0.1.0
+  description: |
+    Notificações criadas a partir dos eventos publicados no RabbitMQ
+    (user.registered, bid.placed, auction.closed, auction.cancelled,
+    payment.completed, order.expired) e preferências de cada utilizador.
+servers:
+  - url: http://localhost:8080
+    description: API Gateway
+security:
+  - bearerAuth: []
+tags:
+  - name: Notifications
+  - name: Preferences
+components:
+  securitySchemes:
+    bearerAuth:
+      type: http
+      scheme: bearer
+      bearerFormat: JWT
+  parameters:
+    Id:
+      name: id
+      in: path
+      required: true
+      schema: { type: string }
+  schemas:
+    NotificationType:
+      type: string
+      enum: [welcome, outbid, auction_won, auction_ended, auction_cancelled, item_sold, payment_received, order_expired]
+    Notification:
+      type: object
+      properties:
+        id: { type: string }
+        userId: { type: integer }
+        type: { $ref: '#/components/schemas/NotificationType' }
+        title: { type: string, example: Foste ultrapassado }
+        message: { type: string }
+        data: { type: object, additionalProperties: true }
+        read: { type: boolean }
+        createdAt: { type: string, format: date-time }
+    Preferences:
+      type: object
+      properties:
+        userId: { type: integer }
+        mutedTypes: { type: array, items: { $ref: '#/components/schemas/NotificationType' } }
+        email: { type: boolean }
+    Error:
+      type: object
+      properties:
+        error: { type: string }
+  responses:
+    BadRequest:
+      description: Pedido inválido
+      content:
+        application/json:
+          schema: { $ref: '#/components/schemas/Error' }
+    Unauthorized:
+      description: Não autenticado
+    NotFound:
+      description: Notificação não encontrada
+paths:
+  /api/notifications:
+    get:
+      tags: [Notifications]
+      summary: Listar as notificações do utilizador
+      parameters:
+        - { name: unread, in: query, schema: { type: boolean } }
+        - { name: page, in: query, schema: { type: integer, default: 1 } }
+        - { name: limit, in: query, schema: { type: integer, default: 20 } }
+      responses:
+        '200':
+          description: Lista paginada
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  data: { type: array, items: { $ref: '#/components/schemas/Notification' } }
+                  page: { type: integer }
+                  limit: { type: integer }
+                  total: { type: integer }
+                  unread: { type: integer }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+  /api/notifications/read-all:
+    patch:
+      tags: [Notifications]
+      summary: Marcar todas como lidas
+      responses:
+        '200':
+          description: Número de notificações atualizadas
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  updated: { type: integer }
+  /api/notifications/{id}:
+    parameters:
+      - $ref: '#/components/parameters/Id'
+    patch:
+      tags: [Notifications]
+      summary: Marcar uma notificação como lida
+      responses:
+        '200':
+          description: Notificação atualizada
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/Notification' }
+        '404': { $ref: '#/components/responses/NotFound' }
+    delete:
+      tags: [Notifications]
+      summary: Eliminar uma notificação
+      responses:
+        '204': { description: Notificação eliminada }
+        '404': { $ref: '#/components/responses/NotFound' }
+  /api/notifications/preferences:
+    get:
+      tags: [Preferences]
+      summary: Consultar as preferências de notificação
+      responses:
+        '200':
+          description: Preferências
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/Preferences' }
+    put:
+      tags: [Preferences]
+      summary: Alterar as preferências de notificação
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              properties:
+                mutedTypes: { type: array, items: { $ref: '#/components/schemas/NotificationType' } }
+                email: { type: boolean }
+      responses:
+        '200':
+          description: Preferências atualizadas
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/Preferences' }
+        '400': { $ref: '#/components/responses/BadRequest' }
