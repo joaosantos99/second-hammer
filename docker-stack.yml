@@ -1,0 +1,166 @@
+# Docker Swarm stack da SecondHammer.
+#   ./scripts/build-images.sh
+#   ./scripts/create-secrets.sh
+#   docker stack deploy -c docker-stack.yml secondhammer
+
+x-node-service: &node-service
+  networks: [secondhammer_net]
+  secrets: [jwt_secret]
+  environment: &node-env
+    RABBITMQ_URL: amqp://secondhammer:secondhammer@rabbitmq:5672
+    EVENTS_EXCHANGE: secondhammer.events
+    LOG_LEVEL: info
+
+x-deploy: &default-deploy
+  replicas: 2
+  update_config:
+    parallelism: 1
+    delay: 10s
+    order: start-first
+    failure_action: rollback
+  restart_policy:
+    condition: any
+    delay: 5s
+  resources:
+    limits:
+      memory: 256M
+
+services:
+  gateway:
+    image: secondhammer/gateway:latest
+    ports:
+      - "8080:80"
+    networks: [secondhammer_net]
+    deploy:
+      <<: *default-deploy
+
+  users-service:
+    <<: *node-service
+    image: secondhammer/users-service:latest
+    environment:
+      <<: *node-env
+      DATABASE_URL: postgres://secondhammer:secondhammer@users-db:5432/users_db
+      JWT_EXPIRES_IN: 1h
+    deploy:
+      <<: *default-deploy
+
+  catalog-service:
+    <<: *node-service
+    image: secondhammer/catalog-service:latest
+    environment:
+      <<: *node-env
+      MONGO_URL: mongodb://catalog-db:27017/catalog_db
+    deploy:
+      <<: *default-deploy
+
+  auctions-service:
+    image: secondhammer/auctions-service:latest
+    networks: [secondhammer_net]
+    secrets: [jwt_secret]
+    environment:
+      DATABASE_URL: postgres://secondhammer:secondhammer@auctions-db:5432/auctions_db
+      RABBITMQ_URL: amqp://secondhammer:secondhammer@rabbitmq:5672/
+      EVENTS_EXCHANGE: secondhammer.events
+      CATALOG_SERVICE_URL: http://catalog-service:3000
+      LOG_LEVEL: info
+    deploy:
+      <<: *default-deploy
+      replicas: 3
+
+  payments-service:
+    <<: *node-service
+    image: secondhammer/payments-service:latest
+    environment:
+      <<: *node-env
+      DATABASE_URL: postgres://secondhammer:secondhammer@payments-db:5432/payments_db
+      PAYMENT_WINDOW_HOURS: 48
+    deploy:
+      <<: *default-deploy
+
+  notifications-service:
+    <<: *node-service
+    image: secondhammer/notifications-service:latest
+    environment:
+      <<: *node-env
+      MONGO_URL: mongodb://notifications-db:27017/notifications_db
+    deploy:
+      <<: *default-deploy
+
+  rabbitmq:
+    image: rabbitmq:3.13-management-alpine
+    hostname: rabbitmq
+    environment:
+      RABBITMQ_DEFAULT_USER: secondhammer
+      RABBITMQ_DEFAULT_PASS: secondhammer
+    ports:
+      - "15672:15672"
+    volumes:
+      - rabbitmq_data:/var/lib/rabbitmq
+    networks: [secondhammer_net]
+    deploy:
+      restart_policy:
+        condition: any
+
+  users-db:
+    image: postgres:16-alpine
+    environment: &pg-env
+      POSTGRES_USER: secondhammer
+      POSTGRES_PASSWORD: secondhammer
+      POSTGRES_DB: users_db
+    volumes:
+      - users_db_data:/var/lib/postgresql/data
+    networks: [secondhammer_net]
+    deploy: &db-deploy
+      restart_policy:
+        condition: any
+
+  auctions-db:
+    image: postgres:16-alpine
+    environment:
+      <<: *pg-env
+      POSTGRES_DB: auctions_db
+    volumes:
+      - auctions_db_data:/var/lib/postgresql/data
+    networks: [secondhammer_net]
+    deploy: *db-deploy
+
+  payments-db:
+    image: postgres:16-alpine
+    environment:
+      <<: *pg-env
+      POSTGRES_DB: payments_db
+    volumes:
+      - payments_db_data:/var/lib/postgresql/data
+    networks: [secondhammer_net]
+    deploy: *db-deploy
+
+  catalog-db:
+    image: mongo:7
+    volumes:
+      - catalog_db_data:/data/db
+    networks: [secondhammer_net]
+    deploy: *db-deploy
+
+  notifications-db:
+    image: mongo:7
+    volumes:
+      - notifications_db_data:/data/db
+    networks: [secondhammer_net]
+    deploy: *db-deploy
+
+networks:
+  secondhammer_net:
+    driver: overlay
+    attachable: true
+
+volumes:
+  rabbitmq_data:
+  users_db_data:
+  auctions_db_data:
+  payments_db_data:
+  catalog_db_data:
+  notifications_db_data:
+
+secrets:
+  jwt_secret:
+    external: true
