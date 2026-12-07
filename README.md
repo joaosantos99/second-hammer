@@ -99,3 +99,105 @@ Cada serviço é dono dos seus dados (_database per service_) e está organizado
 | `payment.completed` | Pagamentos    | Leilões, Notificações                  |
 | `order.expired`     | Pagamentos    | Leilões, Notificações                  |
 
+## Estrutura do repositório
+
+```
+secondhammer/
+├── gateway/                    configuração do NGINX
+├── services/
+│   ├── users-service/          Node.js | Express | PostgreSQL
+│   ├── catalog-service/        Node.js | Express | Apollo | MongoDB
+│   ├── auctions-service/       Go | Gin | PostgreSQL
+│   ├── payments-service/       Node.js | Express | PostgreSQL
+│   └── notifications-service/  Node.js | Express | MongoDB
+├── docker-stack.yml            serviços do Docker Swarm
+├── postman/                    coleção Postman
+├── scripts/                    construção das imagens e criação dos secrets
+└── docs/                       diagramas
+```
+
+## Executar com Docker Swarm
+
+Requisitos: Docker 24+ com o modo Swarm ativo.
+
+```sh
+# 1. iniciar o Swarm (apenas na primeira vez)
+docker swarm init
+
+# 2. construir as imagens de todos os componentes
+./scripts/build-images.sh
+
+# 3. criar o segredo usado para assinar e validar os tokens JWT
+./scripts/create-secrets.sh
+
+# 4. implementar a stack
+docker stack deploy -c docker-stack.yml secondhammer
+
+# 5. acompanhar o estado
+docker stack services secondhammer
+```
+
+A aplicação fica disponível em `http://localhost:8080`. A consola do RabbitMQ fica em
+`http://localhost:15672` (utilizador `secondhammer` / `secondhammer`).
+
+### Escalar um serviço
+
+```sh
+docker service scale secondhammer_auctions-service=5
+```
+
+O gateway resolve os nomes dos serviços através do DNS do Swarm, pelo que as novas réplicas
+recebem pedidos sem alterações à configuração.
+
+### Simular uma falha
+
+```sh
+docker ps --filter name=secondhammer_auctions-service -q | head -1 | xargs docker kill
+docker service ps secondhammer_auctions-service
+```
+
+O Swarm deteta o contentor em falha e cria uma nova réplica; entretanto as restantes
+continuam a responder.
+
+### Remover a stack
+
+```sh
+docker stack rm secondhammer
+```
+
+## Documentação da API (Swagger/OpenAPI)
+
+| Serviço       | URL                                              |
+| ------------- | ------------------------------------------------ |
+| Utilizadores  | http://localhost:8080/api/users/docs             |
+| Catálogo      | http://localhost:8080/api/catalog/docs           |
+| GraphQL       | http://localhost:8080/graphql (Apollo Sandbox)   |
+| Leilões       | http://localhost:8080/api/auctions/docs/index.html |
+| Pagamentos    | http://localhost:8080/api/orders/docs            |
+| Notificações  | http://localhost:8080/api/notifications/docs     |
+
+A documentação do serviço de Leilões é gerada com swaggo a partir das anotações no código
+(`make docs` em `services/auctions-service`).
+
+## Coleção Postman
+
+Importar `postman/secondhammer.postman_collection.json`. Os pedidos estão organizados pela
+ordem das operações (autenticação, catálogo, leilões, pagamentos, notificações) e guardam
+automaticamente o token e os ids nas variáveis da coleção.
+
+## Logging
+
+Todos os serviços escrevem logs estruturados em JSON para o `stdout` (pino nos serviços
+Node.js, `log/slog` no serviço Go), sempre com o campo `service`. O gateway gera um
+`X-Request-Id` por pedido, que é propagado aos serviços e incluído nos logs, permitindo
+seguir um pedido entre componentes:
+
+```sh
+docker service logs -f secondhammer_auctions-service
+```
+
+## Próximos passos
+
+- Réplicas das bases de dados e cluster RabbitMQ de 3 nós, para eliminar pontos únicos de falha.
+- Diagramas de sequência das operações principais e análise dos requisitos não funcionais.
+- Testes unitários e de integração.
