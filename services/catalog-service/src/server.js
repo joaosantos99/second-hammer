@@ -1,4 +1,5 @@
 const { ApolloServer } = require('@apollo/server');
+const { ApolloServerPluginLandingPageLocalDefault } = require('@apollo/server/plugin/landingPage/default');
 const { expressMiddleware } = require('@apollo/server/express4');
 
 const buildApp = require('./app');
@@ -13,7 +14,13 @@ const resolvers = require('./graphql/resolvers');
 async function start() {
   await db.connect();
 
-  const apollo = new ApolloServer({ typeDefs, resolvers });
+  const apollo = new ApolloServer({
+    typeDefs,
+    resolvers,
+    // Com NODE_ENV=production o Apollo desativa ambos; a Sandbox faz parte da documentação da API.
+    introspection: true,
+    plugins: [ApolloServerPluginLandingPageLocalDefault()],
+  });
   await apollo.start();
 
   const app = buildApp({ graphql: expressMiddleware(apollo) });
