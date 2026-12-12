@@ -37,10 +37,12 @@ services:
   users-service:
     <<: *node-service
     image: secondhammer/users-service:latest
+    secrets: [jwt_secret, admin_password]
     environment:
       <<: *node-env
       DATABASE_URL: postgres://secondhammer:secondhammer@users-db:5432/users_db
       JWT_EXPIRES_IN: 1h
+      ADMIN_EMAIL: admin@secondhammer.local
     deploy:
       <<: *default-deploy
 
@@ -163,4 +165,6 @@ volumes:
 
 secrets:
   jwt_secret:
+    external: true
+  admin_password:
     external: true

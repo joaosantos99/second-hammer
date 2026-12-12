@@ -2,10 +2,12 @@ const app = require('./app');
 const config = require('./config');
 const logger = require('./config/logger');
 const db = require('./config/database');
+const usersService = require('./services/users.service');
 const publisher = require('./messaging/publisher');
 
 async function start() {
   await db.init();
+  await usersService.ensureAdmin();
   await publisher.connect();
 
   const server = app.listen(config.port, () => {

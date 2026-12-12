@@ -1,11 +1,24 @@
 #!/usr/bin/env sh
-# Cria o Docker secret com a chave usada para assinar e validar os tokens JWT.
+# Cria os Docker secrets da stack:
+#   jwt_secret      chave usada para assinar e validar os tokens JWT
+#   admin_password  palavra-passe da conta de administrador inicial
+#                   (usa ADMIN_PASSWORD, se definida, ou gera uma aleatória)
 set -eu
 
 if docker secret inspect jwt_secret >/dev/null 2>&1; then
   echo "o secret jwt_secret já existe"
-  exit 0
+else
+  openssl rand -base64 48 | tr -d '\n' | docker secret create jwt_secret - >/dev/null
+  echo "secret jwt_secret criado"
 fi
 
-openssl rand -base64 48 | tr -d '\n' | docker secret create jwt_secret -
-echo "secret jwt_secret criado"
+if docker secret inspect admin_password >/dev/null 2>&1; then
+  echo "o secret admin_password já existe"
+else
+  password="${ADMIN_PASSWORD:-$(openssl rand -hex 12)}"
+  printf '%s' "$password" | docker secret create admin_password - >/dev/null
+  echo "secret admin_password criado"
+  if [ -z "${ADMIN_PASSWORD:-}" ]; then
+    echo "palavra-passe do administrador (guardar, não volta a ser mostrada): $password"
+  fi
+fi

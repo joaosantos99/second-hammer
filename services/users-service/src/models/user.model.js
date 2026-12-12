@@ -31,6 +31,16 @@ async function create({ name, email, passwordHash }) {
   return toUser(rows[0]);
 }
 
+// ON CONFLICT permite que várias réplicas arranquem ao mesmo tempo sem duplicar a conta.
+async function createAdminIfMissing({ name, email, passwordHash }) {
+  const { rows } = await db.query(
+    `INSERT INTO users (name, email, password_hash, role) VALUES ($1, $2, $3, 'admin')
+     ON CONFLICT (email) DO NOTHING RETURNING ${PUBLIC_COLUMNS}`,
+    [name, email.toLowerCase(), passwordHash],
+  );
+  return toUser(rows[0]);
+}
+
 async function findById(id) {
   const { rows } = await db.query(`SELECT ${PUBLIC_COLUMNS} FROM users WHERE id = $1`, [id]);
   return toUser(rows[0]);
@@ -71,4 +81,4 @@ async function list({ offset, limit }) {
   return { rows: rows.map(toUser), total: count.rows[0].total };
 }
 
-module.exports = { create, findById, findByEmail, update, remove, list };
+module.exports = { create, createAdminIfMissing, findById, findByEmail, update, remove, list };

@@ -19,5 +19,10 @@ module.exports = {
     secret: readSecret('jwt_secret', process.env.JWT_SECRET || 'dev-secret'),
     expiresIn: process.env.JWT_EXPIRES_IN || '1h',
   },
+  // Conta de administrador criada no arranque, se ainda não existir.
+  admin: {
+    email: process.env.ADMIN_EMAIL || 'admin@secondhammer.local',
+    password: readSecret('admin_password', process.env.ADMIN_PASSWORD),
+  },
   logLevel: process.env.LOG_LEVEL || 'info',
 };
