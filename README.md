@@ -127,8 +127,8 @@ docker swarm init
 # 2. construir as imagens de todos os componentes
 ./scripts/build-images.sh
 
-# 3. criar o segredo usado para assinar e validar os tokens JWT
-./scripts/create-secrets.sh
+# 3. criar os segredos: chave dos tokens JWT e palavra-passe do administrador
+ADMIN_PASSWORD='escolher-uma-palavra-passe' ./scripts/create-secrets.sh
 
 # 4. implementar a stack
 docker stack deploy -c docker-stack.yml secondhammer
@@ -136,6 +136,13 @@ docker stack deploy -c docker-stack.yml secondhammer
 # 5. acompanhar o estado
 docker stack services secondhammer
 ```
+
+Na primeira execução é criada a conta de administrador `admin@secondhammer.local`, com a
+palavra-passe definida no passo 3 (sem `ADMIN_PASSWORD`, o script gera uma e mostra-a). O
+registo público cria apenas contas com papel `user`.
+
+Se a porta 8080 estiver ocupada, indicar outra no passo 4:
+`GATEWAY_PORT=8088 docker stack deploy -c docker-stack.yml secondhammer`.
 
 A aplicação fica disponível em `http://localhost:8080`. A consola do RabbitMQ fica em
 `http://localhost:15672` (utilizador `secondhammer` / `secondhammer`).
@@ -181,9 +188,13 @@ A documentação do serviço de Leilões é gerada com swaggo a partir das anota
 
 ## Coleção Postman
 
-Importar `postman/secondhammer.postman_collection.json`. Os pedidos estão organizados pela
-ordem das operações (autenticação, catálogo, leilões, pagamentos, notificações) e guardam
-automaticamente o token e os ids nas variáveis da coleção.
+Importar `postman/secondhammer.postman_collection.json` e preencher a variável `adminPassword`
+com a palavra-passe do administrador (e `baseUrl`, se a porta não for a 8080). Os pedidos estão
+organizados pela ordem das operações e guardam automaticamente os tokens (vendedor, comprador e
+administrador) e os ids nas variáveis da coleção.
+
+Os leilões criados terminam 6 minutos depois. Executar as pastas 0 a 3, esperar pelo fecho e
+executar então as pastas 4 e 5.
 
 ## Logging
 
