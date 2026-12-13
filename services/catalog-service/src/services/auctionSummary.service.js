@@ -13,13 +13,14 @@ async function onAuctionCreated({ auctionId, itemId, startingPrice, endsAt }) {
   );
 }
 
-async function onBidPlaced({ auctionId, amount, endsAt }) {
+// O evento traz o total de licitações: repetido ou fora de ordem, não altera o resumo.
+async function onBidPlaced({ auctionId, amount, endsAt, bidCount }) {
   const result = await Item.updateOne(
-    { 'auction.auctionId': String(auctionId) },
-    { $set: { 'auction.currentPrice': amount, 'auction.endsAt': endsAt }, $inc: { 'auction.bidCount': 1 } },
+    { 'auction.auctionId': String(auctionId), 'auction.bidCount': { $lt: bidCount } },
+    { $set: { 'auction.currentPrice': amount, 'auction.endsAt': endsAt, 'auction.bidCount': bidCount } },
   );
   if (result.matchedCount === 0) {
-    logger.warn({ auctionId }, 'bid.placed para leilão desconhecido no catálogo');
+    logger.warn({ auctionId, bidCount }, 'bid.placed repetido, desatualizado ou de leilão desconhecido');
   }
 }
 

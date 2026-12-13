@@ -94,6 +94,7 @@ func (s *AuctionService) PlaceBid(ctx context.Context, auctionID, bidderID int64
 		"bidderId":         bidderID,
 		"previousBidderId": previousBidder,
 		"amount":           amount,
+		"bidCount":         updated.BidCount,
 		"endsAt":           updated.EndsAt,
 	})
 	return &BidResult{Bid: bid, Auction: updated, Extended: extended}, nil
