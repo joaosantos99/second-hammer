@@ -8,7 +8,7 @@ const publisher = require('./messaging/publisher');
 async function start() {
   await db.init();
   await usersService.ensureAdmin();
-  await publisher.connect();
+  publisher.start();
 
   const server = app.listen(config.port, () => {
     logger.info({ port: config.port }, 'users-service a escutar');

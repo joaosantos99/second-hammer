@@ -12,7 +12,8 @@ module.exports = {
   serviceName: 'notifications-service',
   port: Number(process.env.PORT) || 3000,
   mongoUrl: process.env.MONGO_URL || 'mongodb://localhost:27017/notifications_db',
-  rabbitmqUrl: process.env.RABBITMQ_URL || 'amqp://localhost:5672',
+  // Um URL por nó do cluster, separados por vírgulas.
+  rabbitmqUrls: (process.env.RABBITMQ_URLS || 'amqp://localhost:5672').split(',').map((url) => url.trim()),
   eventsExchange: process.env.EVENTS_EXCHANGE || 'secondhammer.events',
   queueName: 'notifications-service.events',
   jwt: {

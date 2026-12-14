@@ -11,9 +11,19 @@ import (
 	"secondhammer/auctions-service/internal/middleware"
 )
 
-func Register(r *gin.Engine, ac *controllers.AuctionController, jwtSecret string) {
+// BrokerStatus indica se há ligação ao RabbitMQ.
+type BrokerStatus interface {
+	Connected() bool
+}
+
+func Register(r *gin.Engine, ac *controllers.AuctionController, broker BrokerStatus, jwtSecret string) {
 	r.GET("/health", func(c *gin.Context) {
-		c.JSON(http.StatusOK, gin.H{"status": "ok", "service": "auctions-service"})
+		// Apenas informativo: sem RabbitMQ o serviço continua a aceitar licitações.
+		state := "disconnected"
+		if broker.Connected() {
+			state = "connected"
+		}
+		c.JSON(http.StatusOK, gin.H{"status": "ok", "service": "auctions-service", "broker": state})
 	})
 
 	r.GET("/api/auctions/docs/*any", ginSwagger.WrapHandler(swaggerFiles.Handler))

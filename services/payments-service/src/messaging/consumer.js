@@ -1,64 +1,83 @@
-const amqp = require('amqplib');
 const config = require('../config');
 const logger = require('../config/logger');
+const { maintainConnection } = require('./connection');
 
-let connection;
-let channel;
+// Uma falha a tratar um evento (p. ex. base de dados em failover) é repetida com intervalo.
+// Ao fim de DELIVERY_LIMIT tentativas, o evento passa para a fila <serviço>.events.dead.
+const REDELIVERY_DELAY_MS = 5000;
+const DELIVERY_LIMIT = 20;
+
+let link = null;
 
 /**
- * Liga ao RabbitMQ e consome os eventos indicados numa fila durável própria do serviço.
- * Se o serviço estiver em baixo, os eventos ficam na fila até ele voltar.
+ * Consome os eventos indicados numa fila durável própria do serviço, replicada pelos nós
+ * do cluster (quorum queue). Se o serviço estiver em baixo, os eventos ficam na fila.
  *
  * @param {Record<string, (data: object, message: object) => Promise<void>>} handlers
  *   mapa routingKey -> função que trata o evento
  */
-async function start(handlers, retries = 10) {
-  for (let attempt = 1; attempt <= retries; attempt += 1) {
-    try {
-      connection = await amqp.connect(config.rabbitmqUrl);
-      channel = await connection.createChannel();
-      await channel.assertExchange(config.eventsExchange, 'topic', { durable: true });
-      await channel.assertQueue(config.queueName, { durable: true });
-      await channel.prefetch(10);
+function start(handlers) {
+  link = maintainConnection(async (connection) => {
+    const channel = await connection.createChannel();
+    // Sem canal não há consumo: fechar a ligação faz com que tudo seja recriado.
+    channel.on('error', (err) => logger.warn({ err: err.message }, 'erro no canal de consumo'));
+    channel.on('close', () => connection.close().catch(() => {}));
 
-      for (const routingKey of Object.keys(handlers)) {
-        await channel.bindQueue(config.queueName, config.eventsExchange, routingKey);
-      }
-
-      await channel.consume(config.queueName, (msg) => handle(msg, handlers));
-      logger.info({ queue: config.queueName, keys: Object.keys(handlers) }, 'a consumir eventos');
-      return;
-    } catch (err) {
-      logger.warn({ attempt, err: err.message }, 'RabbitMQ indisponível, nova tentativa');
-      await new Promise((resolve) => setTimeout(resolve, 3000));
+    const deadLetterExchange = `${config.eventsExchange}.dead`;
+    const deadLetterQueue = `${config.queueName}.dead`;
+    await channel.assertExchange(config.eventsExchange, 'topic', { durable: true });
+    await channel.assertExchange(deadLetterExchange, 'direct', { durable: true });
+    await channel.assertQueue(deadLetterQueue, { durable: true, arguments: { 'x-queue-type': 'quorum' } });
+    await channel.bindQueue(deadLetterQueue, deadLetterExchange, config.queueName);
+    await channel.assertQueue(config.queueName, {
+      durable: true,
+      arguments: {
+        'x-queue-type': 'quorum',
+        'x-delivery-limit': DELIVERY_LIMIT,
+        'x-dead-letter-exchange': deadLetterExchange,
+        'x-dead-letter-routing-key': config.queueName,
+      },
+    });
+    for (const routingKey of Object.keys(handlers)) {
+      await channel.bindQueue(config.queueName, config.eventsExchange, routingKey);
     }
-  }
-  throw new Error('não foi possível ligar ao RabbitMQ');
+    await channel.prefetch(10);
+    await channel.consume(config.queueName, (msg) => {
+      if (!msg) {
+        connection.close().catch(() => {});
+        return;
+      }
+      handle(channel, msg, handlers);
+    });
+    logger.info({ queue: config.queueName, keys: Object.keys(handlers) }, 'a consumir eventos');
+  });
 }
 
-async function handle(msg, handlers) {
-  if (!msg) return;
+// Se o canal já tiver fechado, o RabbitMQ volta a entregar o evento noutra ligação.
+function settle(action) {
+  try {
+    action();
+  } catch (err) {
+    logger.warn({ err: err.message }, 'canal fechado antes de confirmar o evento');
+  }
+}
+
+async function handle(channel, msg, handlers) {
   const routingKey = msg.fields.routingKey;
   try {
     const message = JSON.parse(msg.content.toString());
     await handlers[routingKey](message.data, message);
-    channel.ack(msg);
-    logger.info({ routingKey }, 'evento processado');
   } catch (err) {
-    // Volta a pôr na fila apenas uma vez; à segunda falha o evento é descartado e registado.
-    const requeue = !msg.fields.redelivered;
-    channel.nack(msg, false, requeue);
-    logger.error({ routingKey, err: err.message, requeue }, 'falha ao processar evento');
+    logger.error({ routingKey, err: err.message }, 'falha ao processar evento');
+    setTimeout(() => settle(() => channel.nack(msg, false, true)), REDELIVERY_DELAY_MS);
+    return;
   }
+  settle(() => channel.ack(msg));
+  logger.info({ routingKey }, 'evento processado');
 }
 
 async function close() {
-  try {
-    if (channel) await channel.close();
-    if (connection) await connection.close();
-  } catch (err) {
-    logger.warn({ err: err.message }, 'erro ao fechar ligação ao RabbitMQ');
-  }
+  if (link) await link.close();
 }
 
-module.exports = { start, close };
+module.exports = { start, close, isReady: () => Boolean(link && link.isReady()) };

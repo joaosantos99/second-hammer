@@ -47,31 +47,23 @@ func main() {
 	}
 	defer db.Close()
 
-	broker, err := messaging.Connect(cfg.RabbitMQURL, cfg.EventsExchange, cfg.ServiceName, log)
-	if err != nil {
-		log.Error("falha ao arrancar", "err", err.Error())
-		os.Exit(1)
-	}
-	defer broker.Close()
+	broker := messaging.New(cfg.RabbitMQURLs, cfg.EventsExchange, cfg.QueueName, cfg.ServiceName, log)
 
 	catalog := clients.NewCatalogClient(cfg.CatalogServiceURL, cfg.CatalogTimeout)
 	auctionService := services.NewAuctionService(db, catalog, broker, cfg.AntiSnipingWindow, log)
 
-	err = broker.Consume(cfg.QueueName, map[string]messaging.Handler{
+	broker.Start(map[string]messaging.Handler{
 		"payment.completed": auctionService.OnPaymentCompleted,
 		"order.expired":     auctionService.OnOrderExpired,
 	})
-	if err != nil {
-		log.Error("falha ao consumir eventos", "err", err.Error())
-		os.Exit(1)
-	}
+	defer broker.Close()
 
 	services.StartCloser(ctx, auctionService, cfg.CloseInterval, log)
 
 	gin.SetMode(gin.ReleaseMode)
 	r := gin.New()
 	r.Use(gin.Recovery(), middleware.RequestLogger(log))
-	routes.Register(r, controllers.NewAuctionController(auctionService, log), cfg.JWTSecret)
+	routes.Register(r, controllers.NewAuctionController(auctionService, log), broker, cfg.JWTSecret)
 
 	srv := &http.Server{Addr: ":" + cfg.Port, Handler: r, ReadHeaderTimeout: 5 * time.Second}
 	go func() {

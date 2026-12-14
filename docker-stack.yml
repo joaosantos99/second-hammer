@@ -7,7 +7,7 @@ x-node-service: &node-service
   networks: [secondhammer_net]
   secrets: [jwt_secret]
   environment: &node-env
-    RABBITMQ_URL: amqp://secondhammer:secondhammer@rabbitmq:5672
+    RABBITMQ_URLS: &rabbitmq-urls amqp://secondhammer:secondhammer@rabbitmq-1:5672,amqp://secondhammer:secondhammer@rabbitmq-2:5672,amqp://secondhammer:secondhammer@rabbitmq-3:5672
     EVENTS_EXCHANGE: secondhammer.events
     LOG_LEVEL: info
 
@@ -24,6 +24,35 @@ x-deploy: &default-deploy
   resources:
     limits:
       memory: 256M
+
+# Componentes com estado: um serviço por nó, cada um com o seu volume.
+# dnsrr: o nome resolve diretamente para o contentor, sem VIP, porque os nós de cada cluster
+# mantêm ligações permanentes entre si. Não têm healthcheck porque o Swarm só publica no DNS
+# contentores saudáveis, e estes nós precisam de se encontrar para ficarem prontos.
+x-stateful-deploy: &stateful-deploy
+  endpoint_mode: dnsrr
+  restart_policy:
+    condition: any
+    delay: 5s
+  resources:
+    limits:
+      memory: 512M
+
+x-rabbitmq-node: &rabbitmq-node
+  image: rabbitmq:3.13-management-alpine
+  entrypoint: ["/bin/sh", "/start-node.sh"]
+  environment:
+    RABBITMQ_DEFAULT_USER: secondhammer
+    RABBITMQ_DEFAULT_PASS: secondhammer
+  secrets: [cluster_key]
+  configs:
+    - source: rabbitmq_conf
+      target: /etc/rabbitmq/conf.d/20-cluster.conf
+    - source: rabbitmq_start
+      target: /start-node.sh
+  networks: [secondhammer_net]
+  stop_grace_period: 30s
+  deploy: *stateful-deploy
 
 services:
   gateway:
@@ -61,7 +90,7 @@ services:
     secrets: [jwt_secret]
     environment:
       DATABASE_URL: postgres://secondhammer:secondhammer@auctions-db:5432/auctions_db
-      RABBITMQ_URL: amqp://secondhammer:secondhammer@rabbitmq:5672/
+      RABBITMQ_URLS: *rabbitmq-urls
       EVENTS_EXCHANGE: secondhammer.events
       CATALOG_SERVICE_URL: http://catalog-service:3000
       LOG_LEVEL: info
@@ -88,20 +117,30 @@ services:
     deploy:
       <<: *default-deploy
 
-  rabbitmq:
-    image: rabbitmq:3.13-management-alpine
-    hostname: rabbitmq
-    environment:
-      RABBITMQ_DEFAULT_USER: secondhammer
-      RABBITMQ_DEFAULT_PASS: secondhammer
+  # Cluster RabbitMQ: as filas são quorum queues, replicadas pelos 3 nós.
+  rabbitmq-1:
+    <<: *rabbitmq-node
+    hostname: rabbitmq-1
     ports:
-      - "15672:15672"
+      - { target: 15672, published: 15672, mode: host }
     volumes:
-      - rabbitmq_data:/var/lib/rabbitmq
-    networks: [secondhammer_net]
-    deploy:
-      restart_policy:
-        condition: any
+      - rabbitmq_1_data:/var/lib/rabbitmq
+
+  rabbitmq-2:
+    <<: *rabbitmq-node
+    hostname: rabbitmq-2
+    ports:
+      - { target: 15672, published: 15673, mode: host }
+    volumes:
+      - rabbitmq_2_data:/var/lib/rabbitmq
+
+  rabbitmq-3:
+    <<: *rabbitmq-node
+    hostname: rabbitmq-3
+    ports:
+      - { target: 15672, published: 15674, mode: host }
+    volumes:
+      - rabbitmq_3_data:/var/lib/rabbitmq
 
   users-db:
     image: postgres:16-alpine
@@ -156,14 +195,27 @@ networks:
     attachable: true
 
 volumes:
-  rabbitmq_data:
+  rabbitmq_1_data:
+  rabbitmq_2_data:
+  rabbitmq_3_data:
   users_db_data:
   auctions_db_data:
   payments_db_data:
   catalog_db_data:
   notifications_db_data:
 
+# Os configs do Swarm são imutáveis: ao alterar um ficheiro, mudar também o sufixo do nome.
+configs:
+  rabbitmq_conf:
+    name: secondhammer_rabbitmq_conf_v1
+    file: infra/rabbitmq/cluster.conf
+  rabbitmq_start:
+    name: secondhammer_rabbitmq_start_v1
+    file: infra/rabbitmq/start-node.sh
+
 secrets:
+  cluster_key:
+    external: true
   jwt_secret:
     external: true
   admin_password:

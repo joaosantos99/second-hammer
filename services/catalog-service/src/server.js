@@ -28,7 +28,7 @@ async function start() {
     logger.info({ port: config.port }, 'catalog-service a escutar');
   });
 
-  await consumer.start(eventHandlers);
+  consumer.start(eventHandlers);
 
   const shutdown = async (signal) => {
     logger.info({ signal }, 'a terminar catalog-service');

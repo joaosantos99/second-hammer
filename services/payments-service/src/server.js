@@ -9,13 +9,13 @@ const expirationJob = require('./jobs/expireOrders');
 
 async function start() {
   await db.init();
-  await publisher.connect();
+  publisher.start();
 
   const server = app.listen(config.port, () => {
     logger.info({ port: config.port }, 'payments-service a escutar');
   });
 
-  await consumer.start(eventHandlers);
+  consumer.start(eventHandlers);
   expirationJob.start();
 
   const shutdown = async (signal) => {

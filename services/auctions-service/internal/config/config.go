@@ -11,7 +11,7 @@ type Config struct {
 	ServiceName       string
 	Port              string
 	DatabaseURL       string
-	RabbitMQURL       string
+	RabbitMQURLs      []string
 	EventsExchange    string
 	QueueName         string
 	JWTSecret         string
@@ -28,7 +28,7 @@ func Load() Config {
 		ServiceName:       "auctions-service",
 		Port:              getEnv("PORT", "3000"),
 		DatabaseURL:       getEnv("DATABASE_URL", "postgres://secondhammer:secondhammer@localhost:5432/auctions_db"),
-		RabbitMQURL:       getEnv("RABBITMQ_URL", "amqp://guest:guest@localhost:5672/"),
+		RabbitMQURLs:      strings.Split(getEnv("RABBITMQ_URLS", "amqp://guest:guest@localhost:5672/"), ","),
 		EventsExchange:    getEnv("EVENTS_EXCHANGE", "secondhammer.events"),
 		QueueName:         "auctions-service.events",
 		JWTSecret:         readSecret("jwt_secret", getEnv("JWT_SECRET", "dev-secret")),
