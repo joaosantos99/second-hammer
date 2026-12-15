@@ -5,6 +5,7 @@ set -eu
 cd "$(dirname "$0")/.."
 
 docker build -t secondhammer/gateway:latest gateway
+docker build -t secondhammer/postgres-ha:latest infra/postgres
 
 for service in users-service catalog-service auctions-service payments-service notifications-service; do
   echo "==> a construir $service"

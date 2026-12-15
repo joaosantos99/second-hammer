@@ -4,7 +4,12 @@ const { Pool } = require('pg');
 const config = require('./index');
 const logger = require('./logger');
 
-const pool = new Pool({ connectionString: config.databaseUrl, max: 10 });
+const pool = new Pool({
+  connectionString: config.databaseUrl,
+  max: 10,
+  // Durante um failover, falhar depressa em vez de deixar os pedidos pendurados.
+  connectionTimeoutMillis: 5000,
+});
 
 pool.on('error', (err) => logger.error({ err }, 'erro inesperado no pool PostgreSQL'));
 

@@ -54,6 +54,39 @@ x-rabbitmq-node: &rabbitmq-node
   stop_grace_period: 30s
   deploy: *stateful-deploy
 
+x-etcd-node: &etcd-node
+  image: quay.io/coreos/etcd:v3.5.17
+  networks: [secondhammer_net]
+  deploy: *stateful-deploy
+
+x-etcd-env: &etcd-env
+  ETCD_DATA_DIR: /etcd-data
+  ETCD_LISTEN_CLIENT_URLS: http://0.0.0.0:2379
+  ETCD_LISTEN_PEER_URLS: http://0.0.0.0:2380
+  ETCD_INITIAL_CLUSTER: etcd-1=http://etcd-1:2380,etcd-2=http://etcd-2:2380,etcd-3=http://etcd-3:2380
+  ETCD_INITIAL_CLUSTER_TOKEN: secondhammer
+  ETCD_AUTO_COMPACTION_RETENTION: "1"
+
+x-postgres-node: &postgres-node
+  image: secondhammer/postgres-ha:latest
+  environment:
+    APP_DB_PASSWORD: secondhammer
+  secrets: [cluster_key]
+  networks: [secondhammer_net]
+  stop_grace_period: 30s
+  deploy: *stateful-deploy
+
+x-mongo-node: &mongo-node
+  image: mongo:7
+  entrypoint: ["/bin/sh", "/start-node.sh"]
+  secrets: [cluster_key]
+  configs:
+    - source: mongo_start
+      target: /start-node.sh
+  networks: [secondhammer_net]
+  stop_grace_period: 30s
+  deploy: *stateful-deploy
+
 services:
   gateway:
     image: secondhammer/gateway:latest
@@ -69,7 +102,7 @@ services:
     secrets: [jwt_secret, admin_password]
     environment:
       <<: *node-env
-      DATABASE_URL: postgres://secondhammer:secondhammer@users-db:5432/users_db
+      DATABASE_URL: postgres://users_service:secondhammer@postgres:5432/users_db
       JWT_EXPIRES_IN: 1h
       ADMIN_EMAIL: admin@secondhammer.local
     deploy:
@@ -80,7 +113,7 @@ services:
     image: secondhammer/catalog-service:latest
     environment:
       <<: *node-env
-      MONGO_URL: mongodb://catalog-db:27017/catalog_db
+      MONGO_URL: mongodb://catalog_service:secondhammer@mongo-1,mongo-2,mongo-3/catalog_db?replicaSet=rs0&w=majority
     deploy:
       <<: *default-deploy
 
@@ -89,7 +122,7 @@ services:
     networks: [secondhammer_net]
     secrets: [jwt_secret]
     environment:
-      DATABASE_URL: postgres://secondhammer:secondhammer@auctions-db:5432/auctions_db
+      DATABASE_URL: postgres://auctions_service:secondhammer@postgres:5432/auctions_db
       RABBITMQ_URLS: *rabbitmq-urls
       EVENTS_EXCHANGE: secondhammer.events
       CATALOG_SERVICE_URL: http://catalog-service:3000
@@ -103,7 +136,7 @@ services:
     image: secondhammer/payments-service:latest
     environment:
       <<: *node-env
-      DATABASE_URL: postgres://secondhammer:secondhammer@payments-db:5432/payments_db
+      DATABASE_URL: postgres://payments_service:secondhammer@postgres:5432/payments_db
       PAYMENT_WINDOW_HOURS: 48
     deploy:
       <<: *default-deploy
@@ -113,7 +146,7 @@ services:
     image: secondhammer/notifications-service:latest
     environment:
       <<: *node-env
-      MONGO_URL: mongodb://notifications-db:27017/notifications_db
+      MONGO_URL: mongodb://notifications_service:secondhammer@mongo-1,mongo-2,mongo-3/notifications_db?replicaSet=rs0&w=majority
     deploy:
       <<: *default-deploy
 
@@ -142,52 +175,105 @@ services:
     volumes:
       - rabbitmq_3_data:/var/lib/rabbitmq
 
-  users-db:
-    image: postgres:16-alpine
-    environment: &pg-env
-      POSTGRES_USER: secondhammer
-      POSTGRES_PASSWORD: secondhammer
-      POSTGRES_DB: users_db
+  # Cluster etcd: guarda qual dos nós PostgreSQL é o líder.
+  etcd-1:
+    <<: *etcd-node
+    hostname: etcd-1
+    environment:
+      <<: *etcd-env
+      ETCD_NAME: etcd-1
+      ETCD_ADVERTISE_CLIENT_URLS: http://etcd-1:2379
+      ETCD_INITIAL_ADVERTISE_PEER_URLS: http://etcd-1:2380
     volumes:
-      - users_db_data:/var/lib/postgresql/data
+      - etcd_1_data:/etcd-data
+
+  etcd-2:
+    <<: *etcd-node
+    hostname: etcd-2
+    environment:
+      <<: *etcd-env
+      ETCD_NAME: etcd-2
+      ETCD_ADVERTISE_CLIENT_URLS: http://etcd-2:2379
+      ETCD_INITIAL_ADVERTISE_PEER_URLS: http://etcd-2:2380
+    volumes:
+      - etcd_2_data:/etcd-data
+
+  etcd-3:
+    <<: *etcd-node
+    hostname: etcd-3
+    environment:
+      <<: *etcd-env
+      ETCD_NAME: etcd-3
+      ETCD_ADVERTISE_CLIENT_URLS: http://etcd-3:2379
+      ETCD_INITIAL_ADVERTISE_PEER_URLS: http://etcd-3:2380
+    volumes:
+      - etcd_3_data:/etcd-data
+
+  # Cluster PostgreSQL: um líder e uma réplica síncrona, com failover automático (Patroni).
+  postgres-1:
+    <<: *postgres-node
+    hostname: postgres-1
+    volumes:
+      - postgres_1_data:/var/lib/postgresql/data
+
+  postgres-2:
+    <<: *postgres-node
+    hostname: postgres-2
+    volumes:
+      - postgres_2_data:/var/lib/postgresql/data
+
+  # Nome único para os serviços: encaminha sempre para o líder PostgreSQL.
+  postgres:
+    image: haproxy:3.0-alpine
+    configs:
+      - source: haproxy_cfg
+        target: /usr/local/etc/haproxy/haproxy.cfg
     networks: [secondhammer_net]
-    deploy: &db-deploy
+    deploy:
+      <<: *default-deploy
+      endpoint_mode: dnsrr
+
+  # Replica set MongoDB: um primário e dois secundários, com eleição automática.
+  mongo-1:
+    <<: *mongo-node
+    hostname: mongo-1
+    # O utilizador root é criado apenas neste nó; os outros recebem-no por replicação.
+    environment:
+      MONGO_INITDB_ROOT_USERNAME: root
+      MONGO_INITDB_ROOT_PASSWORD_FILE: /run/secrets/cluster_key
+    volumes:
+      - mongo_1_data:/data/db
+      - mongo_1_config:/data/configdb
+
+  mongo-2:
+    <<: *mongo-node
+    hostname: mongo-2
+    volumes:
+      - mongo_2_data:/data/db
+      - mongo_2_config:/data/configdb
+
+  mongo-3:
+    <<: *mongo-node
+    hostname: mongo-3
+    volumes:
+      - mongo_3_data:/data/db
+      - mongo_3_config:/data/configdb
+
+  # Tarefa única: forma o replica set e cria os utilizadores; depois termina (0/1 é normal).
+  mongo-init:
+    image: mongo:7
+    entrypoint: ["/bin/sh", "/init-replica-set.sh"]
+    environment:
+      APP_DB_PASSWORD: secondhammer
+    secrets: [cluster_key]
+    configs:
+      - source: mongo_init
+        target: /init-replica-set.sh
+    networks: [secondhammer_net]
+    deploy:
       restart_policy:
-        condition: any
-
-  auctions-db:
-    image: postgres:16-alpine
-    environment:
-      <<: *pg-env
-      POSTGRES_DB: auctions_db
-    volumes:
-      - auctions_db_data:/var/lib/postgresql/data
-    networks: [secondhammer_net]
-    deploy: *db-deploy
-
-  payments-db:
-    image: postgres:16-alpine
-    environment:
-      <<: *pg-env
-      POSTGRES_DB: payments_db
-    volumes:
-      - payments_db_data:/var/lib/postgresql/data
-    networks: [secondhammer_net]
-    deploy: *db-deploy
-
-  catalog-db:
-    image: mongo:7
-    volumes:
-      - catalog_db_data:/data/db
-    networks: [secondhammer_net]
-    deploy: *db-deploy
-
-  notifications-db:
-    image: mongo:7
-    volumes:
-      - notifications_db_data:/data/db
-    networks: [secondhammer_net]
-    deploy: *db-deploy
+        condition: on-failure
+        delay: 5s
 
 networks:
   secondhammer_net:
@@ -198,11 +284,17 @@ volumes:
   rabbitmq_1_data:
   rabbitmq_2_data:
   rabbitmq_3_data:
-  users_db_data:
-  auctions_db_data:
-  payments_db_data:
-  catalog_db_data:
-  notifications_db_data:
+  etcd_1_data:
+  etcd_2_data:
+  etcd_3_data:
+  postgres_1_data:
+  postgres_2_data:
+  mongo_1_data:
+  mongo_1_config:
+  mongo_2_data:
+  mongo_2_config:
+  mongo_3_data:
+  mongo_3_config:
 
 # Os configs do Swarm são imutáveis: ao alterar um ficheiro, mudar também o sufixo do nome.
 configs:
@@ -212,6 +304,15 @@ configs:
   rabbitmq_start:
     name: secondhammer_rabbitmq_start_v1
     file: infra/rabbitmq/start-node.sh
+  haproxy_cfg:
+    name: secondhammer_haproxy_cfg_v1
+    file: infra/haproxy/haproxy.cfg
+  mongo_start:
+    name: secondhammer_mongo_start_v1
+    file: infra/mongo/start-node.sh
+  mongo_init:
+    name: secondhammer_mongo_init_v1
+    file: infra/mongo/init-replica-set.sh
 
 secrets:
   cluster_key:

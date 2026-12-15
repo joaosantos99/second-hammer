@@ -1,0 +1,41 @@
+# Os valores próprios de cada nó (nome, endereços e palavras-passe) são definidos por
+# variáveis de ambiente em start-node.sh.
+scope: secondhammer
+
+etcd3:
+  hosts: etcd-1:2379,etcd-2:2379,etcd-3:2379
+
+restapi:
+  listen: 0.0.0.0:8008
+
+bootstrap:
+  dcs:
+    # Sem sinal do líder durante `ttl` segundos, a réplica é promovida.
+    ttl: 20
+    loop_wait: 5
+    retry_timeout: 5
+    maximum_lag_on_failover: 1048576
+    # O commit espera pela réplica, para que o failover não perca licitações nem pagamentos.
+    # Se não houver réplica disponível, continua em modo assíncrono em vez de parar.
+    synchronous_mode: true
+    postgresql:
+      use_pg_rewind: true
+      parameters:
+        max_connections: 200
+        shared_buffers: 64MB
+  initdb:
+    - encoding: UTF8
+    - data-checksums
+  post_bootstrap: /usr/local/bin/create-databases.sh
+
+postgresql:
+  listen: 0.0.0.0:5432
+  data_dir: /var/lib/postgresql/data/cluster
+  bin_dir: /usr/lib/postgresql/16/bin
+  # Sem isto, a cópia inicial da réplica espera minutos pelo próximo checkpoint do líder.
+  basebackup:
+    - checkpoint: fast
+  pg_hba:
+    - local all all trust
+    - host replication replicator all scram-sha-256
+    - host all all all scram-sha-256
