@@ -77,10 +77,16 @@ dizem respeito.
 | auctions-service      | Leilões, licitações, anti-sniping, fecho automático, seguidores | **Go, Gin**                          | PostgreSQL    |
 | payments-service      | Encomendas, pagamento simulado, prazos e envio                 | Node.js, Express                     | PostgreSQL    |
 | notifications-service | Notificações e preferências                                    | Node.js, Express                     | MongoDB       |
-| rabbitmq              | Comunicação assíncrona por eventos (exchange `topic`)          | RabbitMQ                             | —             |
+| rabbitmq-1 a 3        | Comunicação assíncrona por eventos (exchange `topic`)          | RabbitMQ (cluster, quorum queues)    | —             |
+| postgres-1 e 2        | Bases de dados relacionais, com réplica síncrona e failover    | PostgreSQL, Patroni, etcd (3 nós)    | —             |
+| postgres              | Encaminha as ligações para o líder PostgreSQL                  | HAProxy                              | —             |
+| mongo-1 a 3           | Bases de dados de documentos                                   | MongoDB (replica set)                | —             |
 
-Cada serviço é dono dos seus dados (_database per service_) e está organizado em camadas:
-**routes → controllers → services → models**.
+Cada serviço é dono dos seus dados (_database per service_): tem a sua própria base de dados e um
+utilizador que só tem acesso a essa. As bases de dados do mesmo tipo partilham um cluster, para
+não multiplicar por cinco o número de contentores necessários à replicação.
+
+O código de cada serviço está organizado em camadas: **routes → controllers → services → models**.
 
 ### Comunicação
 
@@ -88,6 +94,9 @@ Cada serviço é dono dos seus dados (_database per service_) e está organizado
 - **Síncrona entre serviços**: apenas `auctions-service → catalog-service`, ao criar um leilão,
   para confirmar o artigo (tempo limite curto; responde `503` se o catálogo não responder).
 - **Assíncrona**: eventos na exchange `secondhammer.events`, cada consumidor com a sua fila durável.
+  A entrega é "pelo menos uma vez": quem publica guarda o evento em memória até o broker o
+  confirmar, e quem consome repete o tratamento em caso de falha. Ao fim de 20 tentativas, o
+  evento passa para a fila `<serviço>.events.dead`, para análise.
 
 | Evento              | Publicado por | Consumido por                          |
 | ------------------- | ------------- | -------------------------------------- |
@@ -110,6 +119,7 @@ secondhammer/
 │   ├── auctions-service/       Go | Gin | PostgreSQL
 │   ├── payments-service/       Node.js | Express | PostgreSQL
 │   └── notifications-service/  Node.js | Express | MongoDB
+├── infra/                      configuração dos clusters RabbitMQ, PostgreSQL e MongoDB
 ├── docker-stack.yml            serviços do Docker Swarm
 ├── postman/                    coleção Postman
 ├── scripts/                    construção das imagens e criação dos secrets
@@ -127,7 +137,7 @@ docker swarm init
 # 2. construir as imagens de todos os componentes
 ./scripts/build-images.sh
 
-# 3. criar os segredos: chave dos tokens JWT e palavra-passe do administrador
+# 3. criar os segredos: chave dos tokens JWT, chave dos clusters e palavra-passe do administrador
 ADMIN_PASSWORD='escolher-uma-palavra-passe' ./scripts/create-secrets.sh
 
 # 4. implementar a stack
@@ -137,6 +147,10 @@ docker stack deploy -c docker-stack.yml secondhammer
 docker stack services secondhammer
 ```
 
+No primeiro arranque, os clusters demoram cerca de um minuto a formar-se; até lá, os serviços
+podem reiniciar. `mongo-init` é uma tarefa única que configura o replica set e termina, pelo que
+`0/1` é o estado esperado.
+
 Na primeira execução é criada a conta de administrador `admin@secondhammer.local`, com a
 palavra-passe definida no passo 3 (sem `ADMIN_PASSWORD`, o script gera uma e mostra-a). O
 registo público cria apenas contas com papel `user`.
@@ -145,7 +159,8 @@ Se a porta 8080 estiver ocupada, indicar outra no passo 4:
 `GATEWAY_PORT=8088 docker stack deploy -c docker-stack.yml secondhammer`.
 
 A aplicação fica disponível em `http://localhost:8080`. A consola do RabbitMQ fica em
-`http://localhost:15672` (utilizador `secondhammer` / `secondhammer`).
+`http://localhost:15672` (nó 1), `:15673` (nó 2) e `:15674` (nó 3), com o utilizador
+`secondhammer` / `secondhammer`.
 
 ### Escalar um serviço
 
@@ -165,6 +180,34 @@ docker service ps secondhammer_auctions-service
 
 O Swarm deteta o contentor em falha e cria uma nova réplica; entretanto as restantes
 continuam a responder.
+
+### Alta disponibilidade
+
+| Componente       | Réplicas                 | Se um nó falhar                                                       |
+| ---------------- | ------------------------ | --------------------------------------------------------------------- |
+| Gateway e serviços | 2 ou mais              | As outras réplicas continuam a responder.                             |
+| RabbitMQ         | 3 nós                    | Os serviços ligam-se a outro nó; as filas têm cópia nos 3.            |
+| PostgreSQL       | líder e réplica síncrona | A réplica é promovida em cerca de 20 segundos, sem perder dados confirmados. |
+| etcd             | 3 nós                    | Os outros dois mantêm a maioria.                                      |
+| MongoDB          | 3 nós                    | É eleito um novo primário em segundos.                                |
+
+Para ver o estado dos clusters:
+
+```sh
+docker exec $(docker ps -q -f name=secondhammer_postgres-1) patronictl -c /etc/patroni.yml list
+docker exec $(docker ps -q -f name=secondhammer_rabbitmq-1) rabbitmqctl cluster_status
+```
+
+Para simular a perda de um nó, desligá-lo e voltar a ligá-lo:
+
+```sh
+docker service scale -d secondhammer_postgres-1=0
+docker service scale -d secondhammer_postgres-1=1
+```
+
+**Limitação:** num Swarm com uma única máquina, essa máquina continua a ser um ponto único de
+falha. Com várias, é preciso publicar as imagens num registo e fixar cada nó dos clusters a uma
+máquina diferente (`placement.constraints`), porque os volumes são locais.
 
 ### Remover a stack
 
@@ -209,6 +252,5 @@ docker service logs -f secondhammer_auctions-service
 
 ## Próximos passos
 
-- Réplicas das bases de dados e cluster RabbitMQ de 3 nós, para eliminar pontos únicos de falha.
 - Diagramas de sequência das operações principais e análise dos requisitos não funcionais.
 - Testes unitários e de integração.
