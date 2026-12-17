@@ -8,12 +8,19 @@ function readSecret(name, fallback) {
   return fallback;
 }
 
+// Substitui {password} no URL pela palavra-passe guardada no Docker secret.
+function withPassword(url, secretName) {
+  return url.replaceAll('{password}', encodeURIComponent(readSecret(secretName, 'secondhammer')));
+}
+
 module.exports = {
   serviceName: 'payments-service',
   port: Number(process.env.PORT) || 3000,
-  databaseUrl: process.env.DATABASE_URL || 'postgres://secondhammer:secondhammer@localhost:5432/payments_db',
+  databaseUrl: withPassword(process.env.DATABASE_URL || 'postgres://secondhammer:secondhammer@localhost:5432/payments_db', 'db_password'),
   // Um URL por nó do cluster, separados por vírgulas.
-  rabbitmqUrls: (process.env.RABBITMQ_URLS || 'amqp://localhost:5672').split(',').map((url) => url.trim()),
+  rabbitmqUrls: withPassword(process.env.RABBITMQ_URLS || 'amqp://localhost:5672', 'rabbitmq_password')
+    .split(',')
+    .map((url) => url.trim()),
   eventsExchange: process.env.EVENTS_EXCHANGE || 'secondhammer.events',
   queueName: 'payments-service.events',
   jwt: {

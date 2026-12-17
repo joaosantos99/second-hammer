@@ -1,6 +1,7 @@
 package config
 
 import (
+	"net/url"
 	"os"
 	"strconv"
 	"strings"
@@ -27,8 +28,8 @@ func Load() Config {
 	return Config{
 		ServiceName:       "auctions-service",
 		Port:              getEnv("PORT", "3000"),
-		DatabaseURL:       getEnv("DATABASE_URL", "postgres://secondhammer:secondhammer@localhost:5432/auctions_db"),
-		RabbitMQURLs:      strings.Split(getEnv("RABBITMQ_URLS", "amqp://guest:guest@localhost:5672/"), ","),
+		DatabaseURL:       withPassword(getEnv("DATABASE_URL", "postgres://secondhammer:secondhammer@localhost:5432/auctions_db"), "db_password"),
+		RabbitMQURLs:      strings.Split(withPassword(getEnv("RABBITMQ_URLS", "amqp://guest:guest@localhost:5672/"), "rabbitmq_password"), ","),
 		EventsExchange:    getEnv("EVENTS_EXCHANGE", "secondhammer.events"),
 		QueueName:         "auctions-service.events",
 		JWTSecret:         readSecret("jwt_secret", getEnv("JWT_SECRET", "dev-secret")),
@@ -47,6 +48,11 @@ func readSecret(name, fallback string) string {
 		return fallback
 	}
 	return strings.TrimSpace(string(data))
+}
+
+// withPassword substitui {password} no URL pela palavra-passe guardada no Docker secret.
+func withPassword(address, secret string) string {
+	return strings.ReplaceAll(address, "{password}", url.PathEscape(readSecret(secret, "secondhammer")))
 }
 
 func getEnv(key, fallback string) string {

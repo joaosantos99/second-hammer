@@ -8,12 +8,19 @@ function readSecret(name, fallback) {
   return fallback;
 }
 
+// Substitui {password} no URL pela palavra-passe guardada no Docker secret.
+function withPassword(url, secretName) {
+  return url.replaceAll('{password}', encodeURIComponent(readSecret(secretName, 'secondhammer')));
+}
+
 module.exports = {
   serviceName: 'catalog-service',
   port: Number(process.env.PORT) || 3000,
-  mongoUrl: process.env.MONGO_URL || 'mongodb://localhost:27017/catalog_db',
+  mongoUrl: withPassword(process.env.MONGO_URL || 'mongodb://localhost:27017/catalog_db', 'db_password'),
   // Um URL por nó do cluster, separados por vírgulas.
-  rabbitmqUrls: (process.env.RABBITMQ_URLS || 'amqp://localhost:5672').split(',').map((url) => url.trim()),
+  rabbitmqUrls: withPassword(process.env.RABBITMQ_URLS || 'amqp://localhost:5672', 'rabbitmq_password')
+    .split(',')
+    .map((url) => url.trim()),
   eventsExchange: process.env.EVENTS_EXCHANGE || 'secondhammer.events',
   queueName: 'catalog-service.events',
   jwt: {

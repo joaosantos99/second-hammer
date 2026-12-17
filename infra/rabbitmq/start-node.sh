@@ -16,4 +16,7 @@ if [ ! -d /var/lib/rabbitmq/mnesia ] && [ "$(hostname)" != rabbitmq-1 ]; then
   done
 fi
 
+RABBITMQ_DEFAULT_PASS="$(cat /run/secrets/rabbitmq_password)"
+export RABBITMQ_DEFAULT_PASS
+
 exec docker-entrypoint.sh rabbitmq-server

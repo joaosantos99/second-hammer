@@ -5,9 +5,9 @@
 
 x-node-service: &node-service
   networks: [secondhammer_net]
-  secrets: [jwt_secret]
   environment: &node-env
-    RABBITMQ_URLS: &rabbitmq-urls amqp://secondhammer:secondhammer@rabbitmq-1:5672,amqp://secondhammer:secondhammer@rabbitmq-2:5672,amqp://secondhammer:secondhammer@rabbitmq-3:5672
+    # {password} é substituído pelo serviço com o valor do Docker secret correspondente.
+    RABBITMQ_URLS: &rabbitmq-urls amqp://secondhammer:{password}@rabbitmq-1:5672,amqp://secondhammer:{password}@rabbitmq-2:5672,amqp://secondhammer:{password}@rabbitmq-3:5672
     EVENTS_EXCHANGE: secondhammer.events
     LOG_LEVEL: info
 
@@ -43,8 +43,7 @@ x-rabbitmq-node: &rabbitmq-node
   entrypoint: ["/bin/sh", "/start-node.sh"]
   environment:
     RABBITMQ_DEFAULT_USER: secondhammer
-    RABBITMQ_DEFAULT_PASS: secondhammer
-  secrets: [cluster_key]
+  secrets: [cluster_key, rabbitmq_password]
   configs:
     - source: rabbitmq_conf
       target: /etc/rabbitmq/conf.d/20-cluster.conf
@@ -69,9 +68,7 @@ x-etcd-env: &etcd-env
 
 x-postgres-node: &postgres-node
   image: secondhammer/postgres-ha:latest
-  environment:
-    APP_DB_PASSWORD: secondhammer
-  secrets: [cluster_key]
+  secrets: [cluster_key, users_db_password, auctions_db_password, payments_db_password]
   networks: [secondhammer_net]
   stop_grace_period: 30s
   deploy: *stateful-deploy
@@ -99,10 +96,14 @@ services:
   users-service:
     <<: *node-service
     image: secondhammer/users-service:latest
-    secrets: [jwt_secret, admin_password]
+    secrets:
+      - jwt_secret
+      - rabbitmq_password
+      - { source: users_db_password, target: db_password }
+      - admin_password
     environment:
       <<: *node-env
-      DATABASE_URL: postgres://users_service:secondhammer@postgres:5432/users_db
+      DATABASE_URL: postgres://users_service:{password}@postgres:5432/users_db
       JWT_EXPIRES_IN: 1h
       ADMIN_EMAIL: admin@secondhammer.local
     deploy:
@@ -111,18 +112,25 @@ services:
   catalog-service:
     <<: *node-service
     image: secondhammer/catalog-service:latest
+    secrets:
+      - jwt_secret
+      - rabbitmq_password
+      - { source: catalog_db_password, target: db_password }
     environment:
       <<: *node-env
-      MONGO_URL: mongodb://catalog_service:secondhammer@mongo-1,mongo-2,mongo-3/catalog_db?replicaSet=rs0&w=majority
+      MONGO_URL: mongodb://catalog_service:{password}@mongo-1,mongo-2,mongo-3/catalog_db?replicaSet=rs0&w=majority
     deploy:
       <<: *default-deploy
 
   auctions-service:
     image: secondhammer/auctions-service:latest
+    secrets:
+      - jwt_secret
+      - rabbitmq_password
+      - { source: auctions_db_password, target: db_password }
     networks: [secondhammer_net]
-    secrets: [jwt_secret]
     environment:
-      DATABASE_URL: postgres://auctions_service:secondhammer@postgres:5432/auctions_db
+      DATABASE_URL: postgres://auctions_service:{password}@postgres:5432/auctions_db
       RABBITMQ_URLS: *rabbitmq-urls
       EVENTS_EXCHANGE: secondhammer.events
       CATALOG_SERVICE_URL: http://catalog-service:3000
@@ -134,9 +142,13 @@ services:
   payments-service:
     <<: *node-service
     image: secondhammer/payments-service:latest
+    secrets:
+      - jwt_secret
+      - rabbitmq_password
+      - { source: payments_db_password, target: db_password }
     environment:
       <<: *node-env
-      DATABASE_URL: postgres://payments_service:secondhammer@postgres:5432/payments_db
+      DATABASE_URL: postgres://payments_service:{password}@postgres:5432/payments_db
       PAYMENT_WINDOW_HOURS: 48
     deploy:
       <<: *default-deploy
@@ -144,9 +156,13 @@ services:
   notifications-service:
     <<: *node-service
     image: secondhammer/notifications-service:latest
+    secrets:
+      - jwt_secret
+      - rabbitmq_password
+      - { source: notifications_db_password, target: db_password }
     environment:
       <<: *node-env
-      MONGO_URL: mongodb://notifications_service:secondhammer@mongo-1,mongo-2,mongo-3/notifications_db?replicaSet=rs0&w=majority
+      MONGO_URL: mongodb://notifications_service:{password}@mongo-1,mongo-2,mongo-3/notifications_db?replicaSet=rs0&w=majority
     deploy:
       <<: *default-deploy
 
@@ -263,9 +279,7 @@ services:
   mongo-init:
     image: mongo:7
     entrypoint: ["/bin/sh", "/init-replica-set.sh"]
-    environment:
-      APP_DB_PASSWORD: secondhammer
-    secrets: [cluster_key]
+    secrets: [cluster_key, catalog_db_password, notifications_db_password]
     configs:
       - source: mongo_init
         target: /init-replica-set.sh
@@ -316,6 +330,18 @@ configs:
 
 secrets:
   cluster_key:
+    external: true
+  rabbitmq_password:
+    external: true
+  users_db_password:
+    external: true
+  catalog_db_password:
+    external: true
+  auctions_db_password:
+    external: true
+  payments_db_password:
+    external: true
+  notifications_db_password:
     external: true
   jwt_secret:
     external: true
