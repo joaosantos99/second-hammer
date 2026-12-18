@@ -54,16 +54,11 @@ async function getPreferences(req, res, next) {
 
 async function updatePreferences(req, res, next) {
   try {
-    const { mutedTypes, email } = req.body || {};
-    if (mutedTypes !== undefined) {
-      if (!Array.isArray(mutedTypes) || mutedTypes.some((t) => !TYPES.includes(t))) {
-        throw HttpError.badRequest(`mutedTypes deve conter apenas: ${TYPES.join(', ')}`);
-      }
+    const { mutedTypes } = req.body || {};
+    if (!Array.isArray(mutedTypes) || mutedTypes.some((t) => !TYPES.includes(t))) {
+      throw HttpError.badRequest(`mutedTypes deve ser uma lista com: ${TYPES.join(', ')}`);
     }
-    if (email !== undefined && typeof email !== 'boolean') {
-      throw HttpError.badRequest('email deve ser booleano');
-    }
-    res.json(await notificationsService.updatePreferences(req.user.id, { mutedTypes, email }));
+    res.json(await notificationsService.updatePreferences(req.user.id, { mutedTypes }));
   } catch (err) {
     next(err);
   }

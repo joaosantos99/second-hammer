@@ -6,7 +6,6 @@ const preferenceSchema = new mongoose.Schema(
     userId: { type: Number, required: true, unique: true },
     // Tipos de notificação que o utilizador não quer receber.
     mutedTypes: { type: [{ type: String, enum: TYPES }], default: [] },
-    email: { type: Boolean, default: false },
   },
   { timestamps: true },
 );

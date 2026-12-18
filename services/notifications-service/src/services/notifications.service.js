@@ -31,14 +31,11 @@ async function remove(userId, id) {
 
 async function getPreferences(userId) {
   const preferences = await Preference.findOne({ userId });
-  return preferences || { userId, mutedTypes: [], email: false };
+  return preferences || { userId, mutedTypes: [] };
 }
 
-function updatePreferences(userId, { mutedTypes, email }) {
-  const changes = {};
-  if (mutedTypes !== undefined) changes.mutedTypes = mutedTypes;
-  if (email !== undefined) changes.email = email;
-  return Preference.findOneAndUpdate({ userId }, changes, {
+function updatePreferences(userId, { mutedTypes }) {
+  return Preference.findOneAndUpdate({ userId }, { mutedTypes }, {
     new: true,
     upsert: true,
     runValidators: true,
@@ -47,11 +44,16 @@ function updatePreferences(userId, { mutedTypes, email }) {
 }
 
 // Cria a notificação respeitando as preferências do utilizador.
-async function notify(userId, { type, title, message, data = {} }) {
+async function notify(eventId, userId, { type, title, message, data = {} }) {
   if (!userId) return null;
   const preferences = await Preference.findOne({ userId });
   if (preferences && preferences.mutedTypes.includes(type)) return null;
-  return Notification.create({ userId, type, title, message, data });
+  try {
+    return await Notification.create({ eventId, userId, type, title, message, data });
+  } catch (err) {
+    if (err.code === 11000) return null; // evento repetido
+    throw err;
+  }
 }
 
 module.exports = { list, markRead, markAllRead, remove, getPreferences, updatePreferences, notify };

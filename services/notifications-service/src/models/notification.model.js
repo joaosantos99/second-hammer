@@ -2,6 +2,7 @@ const mongoose = require('mongoose');
 
 const TYPES = [
   'welcome',
+  'auction_created',
   'outbid',
   'auction_won',
   'auction_ended',
@@ -9,11 +10,14 @@ const TYPES = [
   'item_sold',
   'payment_received',
   'order_expired',
+  'order_cancelled',
 ];
 
 const notificationSchema = new mongoose.Schema(
   {
     userId: { type: Number, required: true },
+    // Evento que deu origem à notificação.
+    eventId: { type: String },
     type: { type: String, enum: TYPES, required: true },
     title: { type: String, required: true },
     message: { type: String, required: true },
@@ -25,12 +29,18 @@ const notificationSchema = new mongoose.Schema(
 
 notificationSchema.index({ userId: 1, createdAt: -1 });
 notificationSchema.index({ userId: 1, read: 1 });
+// Um evento entregue mais do que uma vez não cria notificações repetidas.
+notificationSchema.index(
+  { eventId: 1, userId: 1, type: 1 },
+  { unique: true, partialFilterExpression: { eventId: { $exists: true } } },
+);
 
 notificationSchema.set('toJSON', {
   versionKey: false,
   transform: (doc, ret) => {
     ret.id = ret._id.toString();
     delete ret._id;
+    delete ret.eventId;
     return ret;
   },
 });

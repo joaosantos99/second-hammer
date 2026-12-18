@@ -29,7 +29,7 @@ components:
   schemas:
     NotificationType:
       type: string
-      enum: [welcome, outbid, auction_won, auction_ended, auction_cancelled, item_sold, payment_received, order_expired]
+      enum: [welcome, auction_created, outbid, auction_won, auction_ended, auction_cancelled, item_sold, payment_received, order_expired, order_cancelled]
     Notification:
       type: object
       properties:
@@ -46,7 +46,6 @@ components:
       properties:
         userId: { type: integer }
         mutedTypes: { type: array, items: { $ref: '#/components/schemas/NotificationType' } }
-        email: { type: boolean }
     Error:
       type: object
       properties:
@@ -137,7 +136,6 @@ paths:
               type: object
               properties:
                 mutedTypes: { type: array, items: { $ref: '#/components/schemas/NotificationType' } }
-                email: { type: boolean }
       responses:
         '200':
           description: Preferências atualizadas

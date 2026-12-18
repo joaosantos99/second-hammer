@@ -1832,7 +1832,7 @@
             },
             "body": {
               "mode": "raw",
-              "raw": "{\n  \"mutedTypes\": [\n    \"auction_ended\"\n  ],\n  \"email\": false\n}"
+              "raw": "{\n  \"mutedTypes\": [\n    \"auction_ended\"\n  ]\n}"
             }
           }
         },
