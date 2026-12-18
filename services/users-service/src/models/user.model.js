@@ -23,8 +23,8 @@ function toUser(row) {
   };
 }
 
-async function create({ name, email, passwordHash }) {
-  const { rows } = await db.query(
+async function create({ name, email, passwordHash }, client = db) {
+  const { rows } = await client.query(
     `INSERT INTO users (name, email, password_hash) VALUES ($1, $2, $3) RETURNING ${PUBLIC_COLUMNS}`,
     [name, email.toLowerCase(), passwordHash],
   );

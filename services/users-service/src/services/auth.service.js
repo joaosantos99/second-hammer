@@ -2,7 +2,8 @@ const bcrypt = require('bcryptjs');
 const jwt = require('jsonwebtoken');
 const config = require('../config');
 const userModel = require('../models/user.model');
-const publisher = require('../messaging/publisher');
+const db = require('../config/database');
+const outbox = require('../messaging/outbox');
 const HttpError = require('../utils/httpError');
 
 function signToken(user) {
@@ -19,10 +20,19 @@ async function register({ name, email, password }) {
   }
 
   const passwordHash = await bcrypt.hash(password, 10);
-  const user = await userModel.create({ name, email, passwordHash });
-
-  publisher.publish('user.registered', { userId: user.id, name: user.name, email: user.email });
-  return user;
+  try {
+    const user = await db.transaction(async (client) => {
+      const created = await userModel.create({ name, email, passwordHash }, client);
+      await outbox.enqueue(client, 'user.registered', { userId: created.id, name: created.name, email: created.email });
+      return created;
+    });
+    outbox.wake();
+    return user;
+  } catch (err) {
+    // Dois registos simultâneos com o mesmo email: a restrição UNIQUE decide.
+    if (err.code === '23505') throw HttpError.conflict('já existe uma conta com este email');
+    throw err;
+  }
 }
 
 async function login({ email, password }) {

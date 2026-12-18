@@ -8,3 +8,11 @@ CREATE TABLE IF NOT EXISTS users (
   created_at    TIMESTAMPTZ  NOT NULL DEFAULT NOW(),
   updated_at    TIMESTAMPTZ  NOT NULL DEFAULT NOW()
 );
+
+-- Outbox: eventos por enviar, gravados na mesma transação que os dados a que se referem.
+CREATE TABLE IF NOT EXISTS outbox (
+  id           BIGSERIAL PRIMARY KEY,
+  routing_key  VARCHAR(64) NOT NULL,
+  message      JSONB       NOT NULL,
+  created_at   TIMESTAMPTZ NOT NULL DEFAULT NOW()
+);
