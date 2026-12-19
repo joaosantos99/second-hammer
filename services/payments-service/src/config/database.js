@@ -28,7 +28,32 @@ async function init(retries = 10) {
   throw new Error('não foi possível ligar ao PostgreSQL');
 }
 
+// Executa `work` numa transação: ou fica tudo gravado, ou nada.
+async function transaction(work) {
+  const client = await pool.connect();
+  let broken = null;
+  const onError = (err) => {
+    broken = err;
+  };
+  client.on('error', onError);
+  try {
+    await client.query('BEGIN');
+    const result = await work(client);
+    await client.query('COMMIT');
+    return result;
+  } catch (err) {
+    await client.query('ROLLBACK').catch((rollbackErr) => {
+      broken = rollbackErr;
+    });
+    throw err;
+  } finally {
+    client.removeListener('error', onError);
+    client.release(broken || undefined);
+  }
+}
+
 module.exports = {
+  transaction,
   query: (text, params) => pool.query(text, params),
   init,
   close: () => pool.end(),

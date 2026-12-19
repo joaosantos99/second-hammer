@@ -51,19 +51,19 @@ async function listForUser(userId, { role, status, offset, limit }) {
 }
 
 // Transição condicional: só altera se o estado atual for o esperado.
-async function transition(id, fromStatus, toStatus, extra = {}) {
+async function transition(id, fromStatus, toStatus, extra = {}, client = db) {
   const sets = ['status = $3', 'updated_at = NOW()'];
   if (extra.paidAt) sets.push('paid_at = NOW()');
   if (extra.shippedAt) sets.push('shipped_at = NOW()');
-  const { rows } = await db.query(
+  const { rows } = await client.query(
     `UPDATE orders SET ${sets.join(', ')} WHERE id = $1 AND status = $2 RETURNING *`,
     [id, fromStatus, toStatus],
   );
   return toOrder(rows[0]);
 }
 
-async function expireOverdue() {
-  const { rows } = await db.query(
+async function expireOverdue(client = db) {
+  const { rows } = await client.query(
     `UPDATE orders SET status = 'expired', updated_at = NOW()
      WHERE status = 'pending' AND due_at < NOW()
      RETURNING *`,

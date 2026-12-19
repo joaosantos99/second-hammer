@@ -2,11 +2,16 @@ const crypto = require('crypto');
 const config = require('../config');
 const orderModel = require('../models/order.model');
 const paymentModel = require('../models/payment.model');
-const publisher = require('../messaging/publisher');
+const db = require('../config/database');
+const outbox = require('../messaging/outbox');
 const logger = require('../config/logger');
 const HttpError = require('../utils/httpError');
 
 const PAYMENT_METHODS = ['card', 'mbway', 'multibanco'];
+
+function eventData(order) {
+  return { orderId: order.id, auctionId: order.auctionId, buyerId: order.buyerId, sellerId: order.sellerId };
+}
 
 function ensureParticipant(order, user) {
   const isParticipant = order.buyerId === user.id || order.sellerId === user.id;
@@ -51,25 +56,20 @@ async function pay(id, user, { method }) {
   if (order.buyerId !== user.id) throw HttpError.forbidden('só o comprador pode pagar');
   if (order.status !== 'pending') throw HttpError.conflict(`encomenda no estado ${order.status}`);
 
-  const paid = await orderModel.transition(id, 'pending', 'paid', { paidAt: true });
-  if (!paid) throw HttpError.conflict('a encomenda já não está pendente');
+  // Estado da encomenda, pagamento e evento são gravados em conjunto.
+  const result = await db.transaction(async (client) => {
+    const paid = await orderModel.transition(id, 'pending', 'paid', { paidAt: true }, client);
+    if (!paid) throw HttpError.conflict('a encomenda já não está pendente');
 
-  const payment = await paymentModel.create({
-    orderId: id,
-    amount: order.amount,
-    method,
-    reference: `SIM-${crypto.randomUUID()}`,
+    const payment = await paymentModel.create(
+      { orderId: id, amount: order.amount, method, reference: `SIM-${crypto.randomUUID()}` },
+      client,
+    );
+    await outbox.enqueue(client, 'payment.completed', { ...eventData(paid), amount: paid.amount });
+    return { order: paid, payment };
   });
-
-  publisher.publish('payment.completed', {
-    orderId: paid.id,
-    auctionId: paid.auctionId,
-    buyerId: paid.buyerId,
-    sellerId: paid.sellerId,
-    amount: paid.amount,
-  });
-
-  return { order: paid, payment };
+  outbox.wake();
+  return result;
 }
 
 async function markShipped(id, user) {
@@ -83,22 +83,24 @@ async function markShipped(id, user) {
 async function cancel(id) {
   const order = await orderModel.findById(id);
   if (!order) throw HttpError.notFound('encomenda não encontrada');
-  const cancelled = await orderModel.transition(id, 'pending', 'cancelled');
-  if (!cancelled) throw HttpError.conflict('só encomendas pendentes podem ser anuladas');
+  const cancelled = await db.transaction(async (client) => {
+    const updated = await orderModel.transition(id, 'pending', 'cancelled', {}, client);
+    if (!updated) throw HttpError.conflict('só encomendas pendentes podem ser anuladas');
+    await outbox.enqueue(client, 'order.cancelled', eventData(updated));
+    return updated;
+  });
+  outbox.wake();
   return cancelled;
 }
 
 async function expireOverdue() {
-  const expired = await orderModel.expireOverdue();
-  for (const order of expired) {
-    publisher.publish('order.expired', {
-      orderId: order.id,
-      auctionId: order.auctionId,
-      buyerId: order.buyerId,
-      sellerId: order.sellerId,
-    });
-  }
-  return expired.length;
+  const count = await db.transaction(async (client) => {
+    const expired = await orderModel.expireOverdue(client);
+    for (const order of expired) await outbox.enqueue(client, 'order.expired', eventData(order));
+    return expired.length;
+  });
+  if (count > 0) outbox.wake();
+  return count;
 }
 
 module.exports = { getById, listForUser, createFromAuction, pay, markShipped, cancel, expireOverdue };

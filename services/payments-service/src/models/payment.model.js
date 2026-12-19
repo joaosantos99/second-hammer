@@ -1,7 +1,7 @@
 const db = require('../config/database');
 
-async function create({ orderId, amount, method, reference }) {
-  const { rows } = await db.query(
+async function create({ orderId, amount, method, reference }, client = db) {
+  const { rows } = await client.query(
     `INSERT INTO payments (order_id, amount, method, reference)
      VALUES ($1, $2, $3, $4) RETURNING *`,
     [orderId, amount, method, reference],
