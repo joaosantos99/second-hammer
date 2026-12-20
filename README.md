@@ -94,19 +94,22 @@ O código de cada serviço está organizado em camadas: **routes → controllers
 - **Síncrona entre serviços**: apenas `auctions-service → catalog-service`, ao criar um leilão,
   para confirmar o artigo (tempo limite curto; responde `503` se o catálogo não responder).
 - **Assíncrona**: eventos na exchange `secondhammer.events`, cada consumidor com a sua fila durável.
-  A entrega é "pelo menos uma vez": quem publica guarda o evento em memória até o broker o
-  confirmar, e quem consome repete o tratamento em caso de falha. Ao fim de 20 tentativas, o
+  Quem publica grava o evento na tabela `outbox`, na mesma transação que os dados, e só o apaga
+  depois de o broker o confirmar. Quem consome repete o tratamento em caso de falha e ignora
+  eventos repetidos (entrega "pelo menos uma vez"). Ao fim de 20 tentativas, o
   evento passa para a fila `<serviço>.events.dead`, para análise.
 
 | Evento              | Publicado por | Consumido por                          |
 | ------------------- | ------------- | -------------------------------------- |
 | `user.registered`   | Utilizadores  | Notificações                           |
-| `auction.created`   | Leilões       | Catálogo                               |
+| `auction.created`   | Leilões       | Catálogo, Notificações                 |
+| `auction.updated`   | Leilões       | Catálogo                               |
 | `bid.placed`        | Leilões       | Catálogo, Notificações                 |
 | `auction.closed`    | Leilões       | Pagamentos, Catálogo, Notificações     |
 | `auction.cancelled` | Leilões       | Catálogo, Notificações                 |
 | `payment.completed` | Pagamentos    | Leilões, Notificações                  |
-| `order.expired`     | Pagamentos    | Leilões, Notificações                  |
+| `order.expired`     | Pagamentos    | Leilões, Catálogo, Notificações        |
+| `order.cancelled`   | Pagamentos    | Leilões, Catálogo, Notificações        |
 
 ## Estrutura do repositório
 
@@ -137,8 +140,8 @@ docker swarm init
 # 2. construir as imagens de todos os componentes
 ./scripts/build-images.sh
 
-# 3. criar os segredos: chave dos tokens JWT, chave dos clusters e palavra-passe do administrador
-ADMIN_PASSWORD='escolher-uma-palavra-passe' ./scripts/create-secrets.sh
+# 3. criar os segredos (as restantes palavras-passe são geradas automaticamente)
+ADMIN_PASSWORD='escolher-uma' RABBITMQ_PASSWORD='escolher-outra' ./scripts/create-secrets.sh
 
 # 4. implementar a stack
 docker stack deploy -c docker-stack.yml secondhammer
@@ -160,7 +163,7 @@ Se a porta 8080 estiver ocupada, indicar outra no passo 4:
 
 A aplicação fica disponível em `http://localhost:8080`. A consola do RabbitMQ fica em
 `http://localhost:15672` (nó 1), `:15673` (nó 2) e `:15674` (nó 3), com o utilizador
-`secondhammer` / `secondhammer`.
+`secondhammer` e a palavra-passe `RABBITMQ_PASSWORD` definida no passo 3.
 
 ### Escalar um serviço
 
@@ -239,6 +242,16 @@ administrador) e os ids nas variáveis da coleção.
 Os leilões criados terminam 6 minutos depois. Executar as pastas 0 a 3, esperar pelo fecho e
 executar então as pastas 4 e 5.
 
+## Testes
+
+As regras de licitação têm testes unitários e de integração (licitações simultâneas,
+prolongamento, fecho único e gravação dos eventos), em `services/auctions-service`:
+
+```sh
+make test              # testes unitários, só com Go
+make test-integration  # todos, com um PostgreSQL temporário em Docker
+```
+
 ## Logging
 
 Todos os serviços escrevem logs estruturados em JSON para o `stdout` (pino nos serviços
@@ -253,4 +266,4 @@ docker service logs -f secondhammer_auctions-service
 ## Próximos passos
 
 - Diagramas de sequência das operações principais e análise dos requisitos não funcionais.
-- Testes unitários e de integração.
+- Testes dos restantes serviços e de ponta a ponta.
