@@ -12,6 +12,8 @@ import (
 	"time"
 
 	amqp "github.com/rabbitmq/amqp091-go"
+
+	"secondhammer/auctions-service/internal/models"
 )
 
 const (
@@ -19,9 +21,7 @@ const (
 	dialTimeout    = 5 * time.Second
 	confirmTimeout = 5 * time.Second
 	heartbeat      = 10 * time.Second
-	drainTimeout   = 5 * time.Second
-	maxPending     = 10000
-	maxBatch       = 100
+	pollInterval   = time.Second
 
 	// Uma falha a tratar um evento (p. ex. base de dados em failover) é repetida com
 	// intervalo. Ao fim de deliveryLimit tentativas, o evento passa para a fila .dead.
@@ -31,6 +31,7 @@ const (
 
 // Event é o envelope comum a todos os serviços.
 type Event struct {
+	ID         string          `json:"id"`
 	Type       string          `json:"type"`
 	OccurredAt time.Time       `json:"occurredAt"`
 	Source     string          `json:"source"`
@@ -39,33 +40,25 @@ type Event struct {
 
 type Handler func(ctx context.Context, data json.RawMessage) error
 
-type outgoing struct {
-	routingKey string
-	body       []byte
-}
-
 // Broker mantém uma ligação ao cluster RabbitMQ. Se a ligação cair, tenta o nó seguinte e
-// recria o consumidor. Os eventos por confirmar ficam em memória e são reenviados.
+// recria o consumidor. Os eventos a enviar são lidos da outbox.
 type Broker struct {
 	urls     []string
 	exchange string
 	queue    string
-	source   string
 	log      *slog.Logger
 
-	pending   chan outgoing
-	batch     []outgoing // retirados de pending mas ainda não confirmados; só usado por run
+	outbox    *Outbox
 	connected atomic.Bool
 	stop      chan struct{}
 	done      chan struct{}
 }
 
-func New(urls []string, exchange, queue, source string, log *slog.Logger) *Broker {
+func New(urls []string, exchange, queue string, outbox *Outbox, log *slog.Logger) *Broker {
 	return &Broker{
-		urls: urls, exchange: exchange, queue: queue, source: source, log: log,
-		pending: make(chan outgoing, maxPending),
-		stop:    make(chan struct{}),
-		done:    make(chan struct{}),
+		urls: urls, exchange: exchange, queue: queue, outbox: outbox, log: log,
+		stop: make(chan struct{}),
+		done: make(chan struct{}),
 	}
 }
 
@@ -76,30 +69,12 @@ func (b *Broker) Start(handlers map[string]Handler) {
 
 func (b *Broker) Connected() bool { return b.connected.Load() }
 
-// Publish coloca o evento na fila de envio e não bloqueia o pedido em curso.
-func (b *Broker) Publish(_ context.Context, routingKey string, payload any) {
-	data, err := json.Marshal(payload)
-	if err != nil {
-		b.log.Error("evento inválido", "routingKey", routingKey, "err", err.Error())
-		return
-	}
-	body, _ := json.Marshal(Event{Type: routingKey, OccurredAt: time.Now().UTC(), Source: b.source, Data: data})
-	select {
-	case b.pending <- outgoing{routingKey: routingKey, body: body}:
-	default:
-		b.log.Error("evento descartado: demasiados eventos por confirmar", "routingKey", routingKey, "data", string(data))
-	}
-}
-
-// Close espera pelo envio dos eventos pendentes, até drainTimeout, e termina a ligação.
+// Close termina a ligação. Os eventos por enviar ficam na outbox.
 func (b *Broker) Close() {
 	close(b.stop)
 	select {
 	case <-b.done:
-	case <-time.After(drainTimeout + confirmTimeout):
-	}
-	if n := len(b.pending) + len(b.batch); n > 0 {
-		b.log.Error("eventos perdidos ao terminar", "count", n)
+	case <-time.After(confirmTimeout):
 	}
 }
 
@@ -162,51 +137,51 @@ func (b *Broker) session(address, node string, handlers map[string]Handler) erro
 	b.connected.Store(true)
 	b.log.Info("ligação ao RabbitMQ estabelecida", "node", node)
 
+	ticker := time.NewTicker(pollInterval)
+	defer ticker.Stop()
 	for {
-		if len(b.batch) == 0 {
-			select {
-			case event := <-b.pending:
-				b.batch = append(b.batch, event)
-			case <-pubClosed:
-				return errors.New("canal de publicação fechado")
-			case <-consumerDone:
-				return errors.New("canal de consumo fechado")
-			case <-b.stop:
-				return b.drain(pub)
-			}
+		select {
+		case <-b.outbox.wake:
+		case <-ticker.C:
+		case <-pubClosed:
+			return errors.New("canal de publicação fechado")
+		case <-consumerDone:
+			return errors.New("canal de consumo fechado")
+		case <-b.stop:
+			return nil
 		}
-		if err := b.sendBatch(pub); err != nil {
-			return err
+		b.relay(pub)
+	}
+}
+
+func (b *Broker) relay(ch *amqp.Channel) {
+	for {
+		ctx, cancel := context.WithTimeout(context.Background(), 2*confirmTimeout)
+		sent, err := b.outbox.relayBatch(ctx, func(ctx context.Context, events []models.OutboxEvent) error {
+			return b.send(ctx, ch, events)
+		})
+		cancel()
+		if err != nil {
+			b.log.Warn("envio de eventos adiado", "err", err.Error())
+			return
+		}
+		if sent < maxBatch {
+			return
 		}
 	}
 }
 
-func (b *Broker) drain(ch *amqp.Channel) error {
-	deadline := time.Now().Add(drainTimeout)
-	for (len(b.pending) > 0 || len(b.batch) > 0) && time.Now().Before(deadline) {
-		if err := b.sendBatch(ch); err != nil {
-			return err
-		}
-	}
-	return nil
-}
-
-// sendBatch envia os eventos em espera e só os esquece depois de confirmados pelo broker.
-// Em caso de dúvida são reenviados: a entrega é "pelo menos uma vez".
-func (b *Broker) sendBatch(ch *amqp.Channel) error {
-	for len(b.batch) < maxBatch && len(b.pending) > 0 {
-		b.batch = append(b.batch, <-b.pending)
-	}
-
-	ctx, cancel := context.WithTimeout(context.Background(), confirmTimeout)
+// send só devolve nil quando o broker confirma que guardou todos os eventos.
+func (b *Broker) send(ctx context.Context, ch *amqp.Channel, events []models.OutboxEvent) error {
+	ctx, cancel := context.WithTimeout(ctx, confirmTimeout)
 	defer cancel()
 
-	confirms := make([]*amqp.DeferredConfirmation, 0, len(b.batch))
-	for _, event := range b.batch {
-		confirm, err := ch.PublishWithDeferredConfirmWithContext(ctx, b.exchange, event.routingKey, false, false, amqp.Publishing{
+	confirms := make([]*amqp.DeferredConfirmation, 0, len(events))
+	for _, event := range events {
+		confirm, err := ch.PublishWithDeferredConfirmWithContext(ctx, b.exchange, event.RoutingKey, false, false, amqp.Publishing{
 			ContentType:  "application/json",
 			DeliveryMode: amqp.Persistent,
-			Body:         event.body,
+			Body:         event.Message,
 		})
 		if err != nil {
 			return err
@@ -222,10 +197,6 @@ func (b *Broker) sendBatch(ch *amqp.Channel) error {
 			return errors.New("evento recusado pelo broker")
 		}
 	}
-	for _, event := range b.batch {
-		b.log.Info("evento publicado", "routingKey", event.routingKey)
-	}
-	b.batch = nil
 	return nil
 }
 

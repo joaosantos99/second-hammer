@@ -131,6 +131,15 @@ func ApplyBid(ctx context.Context, tx pgx.Tx, id int64, bidderID int64, amount f
 	return scanAuction(row)
 }
 
+// CancelAuction só cancela se o leilão continuar ativo e sem licitações.
+func CancelAuction(ctx context.Context, db DBTX, id int64) (*Auction, error) {
+	row := db.QueryRow(ctx, `
+		UPDATE auctions SET status = 'cancelled', updated_at = NOW()
+		WHERE id = $1 AND status = 'active' AND bid_count = 0
+		RETURNING `+auctionColumns, id)
+	return scanAuction(row)
+}
+
 // SetStatus muda o estado apenas se o estado atual for `from` (transição condicional).
 func SetStatus(ctx context.Context, db DBTX, id int64, from, to string) (*Auction, error) {
 	row := db.QueryRow(ctx, `

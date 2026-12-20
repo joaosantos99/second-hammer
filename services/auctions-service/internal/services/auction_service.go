@@ -7,6 +7,7 @@ import (
 	"log/slog"
 	"time"
 
+	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgxpool"
 
 	"secondhammer/auctions-service/internal/clients"
@@ -14,20 +15,31 @@ import (
 	"secondhammer/auctions-service/internal/models"
 )
 
-type Publisher interface {
-	Publish(ctx context.Context, routingKey string, payload any)
+// Outbox grava um evento na transação em curso; Wake pede o envio depois do commit.
+type Outbox interface {
+	Enqueue(ctx context.Context, tx pgx.Tx, routingKey string, payload any) error
+	Wake()
 }
 
 type AuctionService struct {
 	db                *pgxpool.Pool
 	catalog           *clients.CatalogClient
-	events            Publisher
+	events            Outbox
 	antiSnipingWindow time.Duration
 	log               *slog.Logger
 }
 
-func NewAuctionService(db *pgxpool.Pool, catalog *clients.CatalogClient, events Publisher, antiSniping time.Duration, log *slog.Logger) *AuctionService {
+func NewAuctionService(db *pgxpool.Pool, catalog *clients.CatalogClient, events Outbox, antiSniping time.Duration, log *slog.Logger) *AuctionService {
 	return &AuctionService{db: db, catalog: catalog, events: events, antiSnipingWindow: antiSniping, log: log}
+}
+
+// inTx grava os dados e os respetivos eventos na mesma transação.
+func (s *AuctionService) inTx(ctx context.Context, work func(tx pgx.Tx) error) error {
+	if err := pgx.BeginFunc(ctx, s.db, work); err != nil {
+		return err
+	}
+	s.events.Wake()
+	return nil
 }
 
 type CreateAuctionInput struct {
@@ -64,13 +76,21 @@ func (s *AuctionService) Create(ctx context.Context, sellerID int64, in CreateAu
 		return nil, httperr.Conflict("o artigo não está disponível para leilão")
 	}
 
-	auction, err := models.CreateAuction(ctx, s.db, &models.Auction{
-		ItemID:        item.ID,
-		SellerID:      sellerID,
-		Title:         item.Title,
-		StartingPrice: in.StartingPrice,
-		MinIncrement:  in.MinIncrement,
-		EndsAt:        in.EndsAt.UTC(),
+	var auction *models.Auction
+	err = s.inTx(ctx, func(tx pgx.Tx) error {
+		var err error
+		auction, err = models.CreateAuction(ctx, tx, &models.Auction{
+			ItemID:        item.ID,
+			SellerID:      sellerID,
+			Title:         item.Title,
+			StartingPrice: in.StartingPrice,
+			MinIncrement:  in.MinIncrement,
+			EndsAt:        in.EndsAt.UTC(),
+		})
+		if err != nil {
+			return err
+		}
+		return s.events.Enqueue(ctx, tx, "auction.created", termsEvent(auction))
 	})
 	if models.IsUniqueViolation(err) {
 		return nil, httperr.Conflict("o artigo já está noutro leilão ativo")
@@ -78,15 +98,17 @@ func (s *AuctionService) Create(ctx context.Context, sellerID int64, in CreateAu
 	if err != nil {
 		return nil, err
 	}
-
-	s.events.Publish(ctx, "auction.created", map[string]any{
-		"auctionId":     auction.ID,
-		"itemId":        auction.ItemID,
-		"sellerId":      auction.SellerID,
-		"startingPrice": auction.StartingPrice,
-		"endsAt":        auction.EndsAt,
-	})
 	return auction, nil
+}
+
+func termsEvent(a *models.Auction) map[string]any {
+	return map[string]any{
+		"auctionId":     a.ID,
+		"itemId":        a.ItemID,
+		"sellerId":      a.SellerID,
+		"startingPrice": a.StartingPrice,
+		"endsAt":        a.EndsAt,
+	}
 }
 
 func (s *AuctionService) List(ctx context.Context, f models.AuctionFilter) ([]models.Auction, error) {
@@ -143,7 +165,14 @@ func (s *AuctionService) Update(ctx context.Context, id, userID int64, in Update
 		auction.EndsAt = in.EndsAt.UTC()
 	}
 
-	updated, err := models.UpdateAuctionTerms(ctx, s.db, auction)
+	var updated *models.Auction
+	err = s.inTx(ctx, func(tx pgx.Tx) error {
+		var err error
+		if updated, err = models.UpdateAuctionTerms(ctx, tx, auction); err != nil {
+			return err
+		}
+		return s.events.Enqueue(ctx, tx, "auction.updated", termsEvent(updated))
+	})
 	if errors.Is(err, models.ErrNotFound) {
 		// Entretanto recebeu uma licitação ou foi fechado.
 		return nil, httperr.Conflict("só é possível alterar leilões ativos sem licitações")
@@ -155,48 +184,58 @@ func (s *AuctionService) Cancel(ctx context.Context, id, userID int64) error {
 	if _, err := s.ownedEditable(ctx, id, userID); err != nil {
 		return err
 	}
-	auction, err := models.SetStatus(ctx, s.db, id, models.StatusActive, models.StatusCancelled)
-	if errors.Is(err, models.ErrNotFound) {
-		return httperr.Conflict("o leilão já não está ativo")
-	}
-	if err != nil {
-		return err
-	}
-
-	watchers, err := models.WatcherIDs(ctx, s.db, id)
-	if err != nil {
-		s.log.Warn("não foi possível obter seguidores", "auctionId", id, "err", err.Error())
-	}
-	s.events.Publish(ctx, "auction.cancelled", map[string]any{
-		"auctionId":  auction.ID,
-		"itemId":     auction.ItemID,
-		"sellerId":   auction.SellerID,
-		"watcherIds": watchers,
+	err := s.inTx(ctx, func(tx pgx.Tx) error {
+		auction, err := models.CancelAuction(ctx, tx, id)
+		if err != nil {
+			return err
+		}
+		watchers, err := models.WatcherIDs(ctx, tx, id)
+		if err != nil {
+			return err
+		}
+		return s.events.Enqueue(ctx, tx, "auction.cancelled", map[string]any{
+			"auctionId":  auction.ID,
+			"itemId":     auction.ItemID,
+			"sellerId":   auction.SellerID,
+			"watcherIds": watchers,
+		})
 	})
-	return nil
+	if errors.Is(err, models.ErrNotFound) {
+		// Entretanto recebeu uma licitação ou foi fechado.
+		return httperr.Conflict("só é possível cancelar leilões ativos sem licitações")
+	}
+	return err
 }
 
 // CloseExpired é chamado periodicamente para encerrar os leilões cujo prazo terminou (RF13).
 func (s *AuctionService) CloseExpired(ctx context.Context) (int, error) {
-	closed, err := models.CloseExpired(ctx, s.db)
-	if err != nil {
-		return 0, err
-	}
-	for _, a := range closed {
-		watchers, err := models.WatcherIDs(ctx, s.db, a.ID)
+	count := 0
+	err := s.inTx(ctx, func(tx pgx.Tx) error {
+		closed, err := models.CloseExpired(ctx, tx)
 		if err != nil {
-			s.log.Warn("não foi possível obter seguidores", "auctionId", a.ID, "err", err.Error())
+			return err
 		}
-		s.events.Publish(ctx, "auction.closed", map[string]any{
-			"auctionId":  a.ID,
-			"itemId":     a.ItemID,
-			"sellerId":   a.SellerID,
-			"winnerId":   a.HighestBidderID,
-			"finalPrice": a.CurrentPrice,
-			"watcherIds": watchers,
-		})
-	}
-	return len(closed), nil
+		for _, a := range closed {
+			watchers, err := models.WatcherIDs(ctx, tx, a.ID)
+			if err != nil {
+				return err
+			}
+			err = s.events.Enqueue(ctx, tx, "auction.closed", map[string]any{
+				"auctionId":  a.ID,
+				"itemId":     a.ItemID,
+				"sellerId":   a.SellerID,
+				"winnerId":   a.HighestBidderID,
+				"finalPrice": a.CurrentPrice,
+				"watcherIds": watchers,
+			})
+			if err != nil {
+				return err
+			}
+		}
+		count = len(closed)
+		return nil
+	})
+	return count, err
 }
 
 // Handlers dos eventos publicados pelo payments-service.
@@ -205,7 +244,8 @@ func (s *AuctionService) OnPaymentCompleted(ctx context.Context, data json.RawMe
 	return s.settle(ctx, data, models.StatusSettled)
 }
 
-func (s *AuctionService) OnOrderExpired(ctx context.Context, data json.RawMessage) error {
+// OnSaleFailed trata as encomendas que expiraram ou foram anuladas.
+func (s *AuctionService) OnSaleFailed(ctx context.Context, data json.RawMessage) error {
 	return s.settle(ctx, data, models.StatusUnpaid)
 }
 

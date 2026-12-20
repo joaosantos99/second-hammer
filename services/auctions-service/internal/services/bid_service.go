@@ -4,8 +4,6 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
-	"fmt"
-	"math"
 	"strconv"
 	"time"
 
@@ -29,7 +27,7 @@ type BidResult struct {
 // SELECT ... FOR UPDATE, pelo que licitações simultâneas são processadas em série
 // e nunca são aceites duas licitações com o mesmo valor.
 func (s *AuctionService) PlaceBid(ctx context.Context, auctionID, bidderID int64, in PlaceBidInput) (*BidResult, error) {
-	amount := math.Round(in.Amount*100) / 100
+	amount := roundCents(in.Amount)
 
 	tx, err := s.db.BeginTx(ctx, pgx.TxOptions{})
 	if err != nil {
@@ -46,30 +44,10 @@ func (s *AuctionService) PlaceBid(ctx context.Context, auctionID, bidderID int64
 	}
 
 	now := time.Now().UTC()
-	switch {
-	case auction.Status != models.StatusActive || !now.Before(auction.EndsAt):
-		return nil, httperr.Conflict("o leilão não está ativo")
-	case auction.SellerID == bidderID:
-		return nil, httperr.Forbidden("o vendedor não pode licitar nos seus próprios leilões")
-	case auction.HighestBidderID != nil && *auction.HighestBidderID == bidderID:
-		return nil, httperr.Conflict("já tem a licitação mais alta")
+	if err := checkBid(auction, bidderID, amount, now); err != nil {
+		return nil, err
 	}
-
-	minimum := auction.StartingPrice
-	if auction.BidCount > 0 {
-		minimum = auction.CurrentPrice + auction.MinIncrement
-	}
-	if amount < minimum {
-		return nil, httperr.BadRequest(fmt.Sprintf("a licitação mínima é %.2f", minimum))
-	}
-
-	// Anti-sniping: uma licitação nos minutos finais prolonga o leilão.
-	endsAt := auction.EndsAt
-	extended := false
-	if auction.EndsAt.Sub(now) <= s.antiSnipingWindow {
-		endsAt = auction.EndsAt.Add(s.antiSnipingWindow)
-		extended = true
-	}
+	endsAt, extended := extendedEnd(auction.EndsAt, now, s.antiSnipingWindow)
 
 	previousBidder := auction.HighestBidderID
 
@@ -84,11 +62,7 @@ func (s *AuctionService) PlaceBid(ctx context.Context, auctionID, bidderID int64
 	if err != nil {
 		return nil, err
 	}
-	if err := tx.Commit(ctx); err != nil {
-		return nil, err
-	}
-
-	s.events.Publish(ctx, "bid.placed", map[string]any{
+	err = s.events.Enqueue(ctx, tx, "bid.placed", map[string]any{
 		"auctionId":        updated.ID,
 		"itemId":           updated.ItemID,
 		"bidderId":         bidderID,
@@ -97,6 +71,13 @@ func (s *AuctionService) PlaceBid(ctx context.Context, auctionID, bidderID int64
 		"bidCount":         updated.BidCount,
 		"endsAt":           updated.EndsAt,
 	})
+	if err != nil {
+		return nil, err
+	}
+	if err := tx.Commit(ctx); err != nil {
+		return nil, err
+	}
+	s.events.Wake()
 	return &BidResult{Bid: bid, Auction: updated, Extended: extended}, nil
 }
 

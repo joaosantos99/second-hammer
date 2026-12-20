@@ -47,14 +47,16 @@ func main() {
 	}
 	defer db.Close()
 
-	broker := messaging.New(cfg.RabbitMQURLs, cfg.EventsExchange, cfg.QueueName, cfg.ServiceName, log)
+	outbox := messaging.NewOutbox(db, cfg.ServiceName, log)
+	broker := messaging.New(cfg.RabbitMQURLs, cfg.EventsExchange, cfg.QueueName, outbox, log)
 
 	catalog := clients.NewCatalogClient(cfg.CatalogServiceURL, cfg.CatalogTimeout)
-	auctionService := services.NewAuctionService(db, catalog, broker, cfg.AntiSnipingWindow, log)
+	auctionService := services.NewAuctionService(db, catalog, outbox, cfg.AntiSnipingWindow, log)
 
 	broker.Start(map[string]messaging.Handler{
 		"payment.completed": auctionService.OnPaymentCompleted,
-		"order.expired":     auctionService.OnOrderExpired,
+		"order.expired":     auctionService.OnSaleFailed,
+		"order.cancelled":   auctionService.OnSaleFailed,
 	})
 	defer broker.Close()
 
