@@ -6,7 +6,7 @@ info:
     Encomendas criadas automaticamente quando um leilão termina com vencedor
     (evento `auction.closed`) e pagamento simulado. Prazo de pagamento: 48 horas.
 servers:
-  - url: http://localhost:8080
+  - url: /
     description: API Gateway
 security:
   - bearerAuth: []

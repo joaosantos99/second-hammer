@@ -7,7 +7,7 @@ info:
     (user.registered, bid.placed, auction.closed, auction.cancelled,
     payment.completed, order.expired) e preferências de cada utilizador.
 servers:
-  - url: http://localhost:8080
+  - url: /
     description: API Gateway
 security:
   - bearerAuth: []

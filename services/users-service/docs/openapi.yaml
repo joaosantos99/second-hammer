@@ -4,7 +4,7 @@ info:
   version: 0.1.0
   description: Registo, autenticação com JWT, perfis e gestão de contas.
 servers:
-  - url: http://localhost:8080
+  - url: /
     description: API Gateway
 tags:
   - name: Auth

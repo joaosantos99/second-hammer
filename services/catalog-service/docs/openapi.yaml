@@ -6,7 +6,7 @@ info:
     Artigos, categorias e pesquisa. A pesquisa também está disponível em GraphQL
     no endpoint `POST /graphql` (Apollo Sandbox acessível no browser em `/graphql`).
 servers:
-  - url: http://localhost:8080
+  - url: /
     description: API Gateway
 tags:
   - name: Items
