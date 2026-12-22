@@ -26,7 +26,7 @@ async function getById(req, res, next) {
 async function create(req, res, next) {
   try {
     const { name, description } = req.body || {};
-    if (!name) throw HttpError.badRequest('name é obrigatório');
+    if (!name || typeof name !== 'string') throw HttpError.badRequest('name é obrigatório e deve ser texto');
     const category = await categoriesService.create({ name, description });
     res.status(201).location(`/api/categories/${category.id}`).json(category);
   } catch (err) {
@@ -37,6 +37,7 @@ async function create(req, res, next) {
 async function update(req, res, next) {
   try {
     const { name, description } = req.body || {};
+    if (name !== undefined && (!name || typeof name !== 'string')) throw HttpError.badRequest('name deve ser texto');
     res.json(await categoriesService.update(parseId(req.params.id), { name, description }));
   } catch (err) {
     next(err);

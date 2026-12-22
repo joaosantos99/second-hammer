@@ -1,20 +1,40 @@
+const mongoose = require('mongoose');
 const Item = require('../models/item.model');
 const Category = require('../models/category.model');
 const HttpError = require('../utils/httpError');
 
 const EDITABLE_FIELDS = ['title', 'description', 'category', 'condition', 'photos', 'attributes'];
 
+function toNumber(name, value) {
+  const number = value === '' ? NaN : Number(value);
+  if (!Number.isFinite(number)) throw HttpError.badRequest(`${name} deve ser um número`);
+  return number;
+}
+
+function oneOf(name, value, allowed) {
+  if (!allowed.includes(value)) throw HttpError.badRequest(`${name} deve ser um de: ${allowed.join(', ')}`);
+}
+
+// Os filtros vêm do URL ou do GraphQL. Validar os tipos impede também que ?category[$ne]=x
+// chegue ao MongoDB como operador.
 function buildFilter({ q, category, condition, status, minPrice, maxPrice, sellerId }) {
+  if (q && typeof q !== 'string') throw HttpError.badRequest('q deve ser texto');
+  if (category && (typeof category !== 'string' || !mongoose.isValidObjectId(category))) {
+    throw HttpError.badRequest('category deve ser um id válido');
+  }
+  if (condition) oneOf('condition', condition, Item.CONDITIONS);
+  if (status) oneOf('status', status, Item.STATUSES);
+
   const filter = {};
   if (q) filter.$text = { $search: q };
   if (category) filter.category = category;
   if (condition) filter.condition = condition;
   if (status) filter.status = status;
-  if (sellerId) filter.sellerId = Number(sellerId);
-  if (minPrice !== undefined || maxPrice !== undefined) {
+  if (sellerId) filter.sellerId = toNumber('sellerId', sellerId);
+  if (minPrice != null || maxPrice != null) {
     filter['auction.currentPrice'] = {};
-    if (minPrice !== undefined) filter['auction.currentPrice'].$gte = Number(minPrice);
-    if (maxPrice !== undefined) filter['auction.currentPrice'].$lte = Number(maxPrice);
+    if (minPrice != null) filter['auction.currentPrice'].$gte = toNumber('minPrice', minPrice);
+    if (maxPrice != null) filter['auction.currentPrice'].$lte = toNumber('maxPrice', maxPrice);
   }
   return filter;
 }
@@ -85,4 +105,4 @@ function pick(data) {
   );
 }
 
-module.exports = { search, getById, create, update, remove };
+module.exports = { buildFilter, search, getById, create, update, remove };
