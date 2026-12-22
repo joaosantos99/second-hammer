@@ -1,9 +1,12 @@
 const usersService = require('../services/users.service');
 const HttpError = require('../utils/httpError');
+const { validateName, validatePassword } = require('../utils/validation');
+
+const MAX_ID = 2 ** 31 - 1; // INTEGER do PostgreSQL
 
 function parseId(value) {
   const id = Number(value);
-  if (!Number.isInteger(id) || id <= 0) {
+  if (!Number.isInteger(id) || id <= 0 || id > MAX_ID) {
     throw HttpError.badRequest('id inválido');
   }
   return id;
@@ -20,9 +23,11 @@ async function getMe(req, res, next) {
 async function updateMe(req, res, next) {
   try {
     const { name, password } = req.body || {};
-    if (!name && !password) {
+    if (name === undefined && password === undefined) {
       throw HttpError.badRequest('indique pelo menos name ou password');
     }
+    if (name !== undefined) validateName(name);
+    if (password !== undefined) validatePassword(password);
     res.json(await usersService.update(req.user.id, { name, password }));
   } catch (err) {
     next(err);

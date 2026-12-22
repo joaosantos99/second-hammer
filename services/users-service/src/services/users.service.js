@@ -19,9 +19,6 @@ async function update(id, { name, password }) {
   const changes = {};
   if (name) changes.name = name;
   if (password) {
-    if (password.length < 8) {
-      throw HttpError.badRequest('a password deve ter pelo menos 8 caracteres');
-    }
     changes.passwordHash = await bcrypt.hash(password, 10);
   }
   const user = await userModel.update(id, changes);
@@ -61,4 +58,11 @@ async function ensureAdmin() {
   if (admin) logger.info({ userId: admin.id }, 'conta de administrador criada');
 }
 
-module.exports = { getById, getPublicProfile, update, remove, list, updateStatus, ensureAdmin };
+// O token continua válido até expirar, mesmo que a conta seja suspensa ou eliminada entretanto.
+async function ensureActive(id) {
+  const user = await userModel.findById(id);
+  if (!user) throw HttpError.unauthorized('a conta já não existe');
+  if (user.status === 'suspended') throw HttpError.forbidden('conta suspensa');
+}
+
+module.exports = { ensureActive, getById, getPublicProfile, update, remove, list, updateStatus, ensureAdmin };
