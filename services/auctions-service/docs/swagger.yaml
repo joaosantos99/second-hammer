@@ -98,8 +98,12 @@ definitions:
       itemId:
         type: string
       minIncrement:
+        maximum: 9999999999
+        minimum: 0.01
         type: number
       startingPrice:
+        maximum: 9999999999
+        minimum: 0.01
         type: number
     required:
     - endsAt
@@ -110,6 +114,8 @@ definitions:
   services.PlaceBidInput:
     properties:
       amount:
+        maximum: 9999999999
+        minimum: 0.01
         type: number
     required:
     - amount
@@ -119,11 +125,14 @@ definitions:
       endsAt:
         type: string
       minIncrement:
+        maximum: 9999999999
+        minimum: 0.01
         type: number
       startingPrice:
+        maximum: 9999999999
+        minimum: 0.01
         type: number
     type: object
-host: localhost:8080
 info:
   contact: {}
   description: Ciclo de vida dos leilões, licitações, prolongamento anti-sniping,

@@ -42,16 +42,17 @@ func (s *AuctionService) inTx(ctx context.Context, work func(tx pgx.Tx) error) e
 	return nil
 }
 
+// Os valores são guardados em NUMERIC(12,2): entre um cêntimo e 10 mil milhões.
 type CreateAuctionInput struct {
 	ItemID        string    `json:"itemId" binding:"required"`
-	StartingPrice float64   `json:"startingPrice" binding:"required,gt=0"`
-	MinIncrement  float64   `json:"minIncrement" binding:"required,gt=0"`
+	StartingPrice float64   `json:"startingPrice" binding:"required,gte=0.01,lte=9999999999"`
+	MinIncrement  float64   `json:"minIncrement" binding:"required,gte=0.01,lte=9999999999"`
 	EndsAt        time.Time `json:"endsAt" binding:"required"`
 }
 
 type UpdateAuctionInput struct {
-	StartingPrice *float64   `json:"startingPrice" binding:"omitempty,gt=0"`
-	MinIncrement  *float64   `json:"minIncrement" binding:"omitempty,gt=0"`
+	StartingPrice *float64   `json:"startingPrice" binding:"omitempty,gte=0.01,lte=9999999999"`
+	MinIncrement  *float64   `json:"minIncrement" binding:"omitempty,gte=0.01,lte=9999999999"`
 	EndsAt        *time.Time `json:"endsAt"`
 }
 

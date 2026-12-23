@@ -6,7 +6,6 @@
         "contact": {},
         "version": "0.1.0"
     },
-    "host": "localhost:8080",
     "basePath": "/",
     "paths": {
         "/api/auctions": {
@@ -621,10 +620,14 @@
                     "type": "string"
                 },
                 "minIncrement": {
-                    "type": "number"
+                    "type": "number",
+                    "maximum": 9999999999,
+                    "minimum": 0.01
                 },
                 "startingPrice": {
-                    "type": "number"
+                    "type": "number",
+                    "maximum": 9999999999,
+                    "minimum": 0.01
                 }
             }
         },
@@ -635,7 +638,9 @@
             ],
             "properties": {
                 "amount": {
-                    "type": "number"
+                    "type": "number",
+                    "maximum": 9999999999,
+                    "minimum": 0.01
                 }
             }
         },
@@ -646,10 +651,14 @@
                     "type": "string"
                 },
                 "minIncrement": {
-                    "type": "number"
+                    "type": "number",
+                    "maximum": 9999999999,
+                    "minimum": 0.01
                 },
                 "startingPrice": {
-                    "type": "number"
+                    "type": "number",
+                    "maximum": 9999999999,
+                    "minimum": 0.01
                 }
             }
         }

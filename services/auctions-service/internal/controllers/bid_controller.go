@@ -33,7 +33,7 @@ func (ac *AuctionController) PlaceBid(c *gin.Context) {
 	}
 	var in services.PlaceBidInput
 	if err := c.ShouldBindJSON(&in); err != nil {
-		ac.fail(c, httperr.BadRequest("amount é obrigatório e deve ser positivo"))
+		ac.fail(c, httperr.BadRequest("amount é obrigatório e deve estar entre 0.01 e 9999999999"))
 		return
 	}
 	result, err := ac.svc.PlaceBid(c.Request.Context(), id, c.GetInt64(middleware.CtxUserID), in)

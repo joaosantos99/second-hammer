@@ -1,7 +1,6 @@
 // @title                       SecondHammer - Auctions Service
 // @version                     0.1.0
 // @description                 Ciclo de vida dos leilões, licitações, prolongamento anti-sniping, fecho automático e leilões seguidos.
-// @host                        localhost:8080
 // @BasePath                    /
 // @securityDefinitions.apikey  BearerAuth
 // @in                          header

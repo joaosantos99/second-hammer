@@ -14,7 +14,7 @@ import (
 )
 
 type PlaceBidInput struct {
-	Amount float64 `json:"amount" binding:"required,gt=0"`
+	Amount float64 `json:"amount" binding:"required,gte=0.01,lte=9999999999"`
 }
 
 type BidResult struct {

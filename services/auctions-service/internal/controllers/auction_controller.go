@@ -3,7 +3,9 @@ package controllers
 import (
 	"log/slog"
 	"net/http"
+	"slices"
 	"strconv"
+	"strings"
 	"time"
 
 	"github.com/gin-gonic/gin"
@@ -66,6 +68,10 @@ func (ac *AuctionController) Create(c *gin.Context) {
 // @Failure      400  {object}  httperr.Error
 // @Router       /api/auctions [get]
 func (ac *AuctionController) List(c *gin.Context) {
+	if status := c.Query("status"); status != "" && !slices.Contains(models.Statuses, status) {
+		ac.fail(c, httperr.BadRequest("status deve ser um de: "+strings.Join(models.Statuses, ", ")))
+		return
+	}
 	page, limit := pagination(c)
 	filter := models.AuctionFilter{
 		Status: c.Query("status"),

@@ -25,6 +25,8 @@ const (
 	StatusUnpaid    = "unpaid"
 )
 
+var Statuses = []string{StatusActive, StatusClosed, StatusCancelled, StatusSettled, StatusUnpaid}
+
 type Auction struct {
 	ID              int64      `json:"id"`
 	ItemID          string     `json:"itemId"`
