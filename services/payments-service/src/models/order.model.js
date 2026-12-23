@@ -1,5 +1,7 @@
 const db = require('../config/database');
 
+const STATUSES = ['pending', 'paid', 'shipped', 'expired', 'cancelled'];
+
 function toOrder(row) {
   if (!row) return null;
   return {
@@ -71,4 +73,4 @@ async function expireOverdue(client = db) {
   return rows.map(toOrder);
 }
 
-module.exports = { createFromAuction, findById, listForUser, transition, expireOverdue };
+module.exports = { STATUSES, createFromAuction, findById, listForUser, transition, expireOverdue };

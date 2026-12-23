@@ -1,9 +1,12 @@
 const ordersService = require('../services/orders.service');
+const { STATUSES } = require('../models/order.model');
 const HttpError = require('../utils/httpError');
+
+const MAX_ID = 2 ** 31 - 1; // INTEGER do PostgreSQL
 
 function parseId(value) {
   const id = Number(value);
-  if (!Number.isInteger(id) || id <= 0) throw HttpError.badRequest('id inválido');
+  if (!Number.isInteger(id) || id <= 0 || id > MAX_ID) throw HttpError.badRequest('id inválido');
   return id;
 }
 
@@ -12,7 +15,11 @@ async function list(req, res, next) {
     const role = req.query.role === 'seller' ? 'seller' : 'buyer';
     const page = Math.max(Number(req.query.page) || 1, 1);
     const limit = Math.min(Math.max(Number(req.query.limit) || 20, 1), 100);
-    res.json(await ordersService.listForUser(req.user, { role, status: req.query.status, page, limit }));
+    const { status } = req.query;
+    if (status !== undefined && !STATUSES.includes(status)) {
+      throw HttpError.badRequest(`status deve ser um de: ${STATUSES.join(', ')}`);
+    }
+    res.json(await ordersService.listForUser(req.user, { role, status, page, limit }));
   } catch (err) {
     next(err);
   }
