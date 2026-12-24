@@ -24,10 +24,6 @@ class HttpError extends Error {
   static conflict(message = 'Conflito') {
     return new HttpError(409, message);
   }
-
-  static notImplemented(message = 'Ainda não implementado') {
-    return new HttpError(501, message);
-  }
 }
 
 module.exports = HttpError;
