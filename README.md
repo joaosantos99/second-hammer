@@ -127,6 +127,7 @@ secondhammer/
 ├── postman/                    coleção Postman
 ├── scripts/                    construção das imagens, criação dos secrets e testes
 ├── tests/e2e/                  teste de ponta a ponta
+├── tests/load/                 testes de carga (k6)
 └── docs/                       diagrama de arquitetura (PNG e SVG editável)
 ```
 
@@ -266,6 +267,47 @@ ADMIN_PASSWORD='...' E2E_CLOSE=1 node --test tests/e2e/flow.test.js
 ```
 
 Se o gateway não estiver na porta 8080, definir também `BASE_URL`.
+
+### Testes de carga
+
+Os testes usam o [k6](https://k6.io), em contentor e dentro da rede da stack, que tem de estar a
+correr. Criam utilizadores e leilões que ficam na base de dados.
+
+```sh
+export ADMIN_PASSWORD='...'
+./scripts/load-test.sh search              # pesquisa no catálogo, em REST e GraphQL
+./scripts/load-test.sh bids                # todos a licitar no mesmo leilão
+AUCTIONS=20 ./scripts/load-test.sh bids    # licitações repartidas por 20 leilões
+```
+
+Por omissão são 50 utilizadores sem pausas durante 20 segundos (`VUS` e `DURATION`). O teste falha
+se houver 1% de erros, se o p95 passar os limites (500 ms nas leituras, 1 s nas licitações) ou se
+uma licitação aceite não ficar guardada. No fim confirma também os incrementos, o preço final e que
+o catálogo recebeu todos os eventos.
+
+Resultados com 1 e 3 réplicas do serviço testado (50 utilizadores, 10 segundos, duas execuções de
+cada):
+
+| Cenário | Medida | 1 réplica | 3 réplicas |
+|---|---|---|---|
+| Pesquisa | pedidos/s | 740 e 731 | 1256 e 1327 |
+| Pesquisa | p95 (o pior entre REST e GraphQL) | 87 e 89 ms | 68 e 62 ms |
+| Um leilão disputado | licitações aceites/s | 100 e 102 | 112 e 116 |
+| Um leilão disputado | p95 das aceites | 8 e 8 ms | 9 e 9 ms |
+| 20 leilões | licitações aceites/s | 643 e 650 | 705 e 692 |
+| 20 leilões | p95 das aceites | 23 e 23 ms | 35 e 34 ms |
+
+- Nenhum erro em cerca de 469 mil pedidos e nenhuma licitação aceite perdida.
+- Na pesquisa, 3 réplicas atendem cerca de 75% mais pedidos, e mais depressa.
+- Nas licitações o ganho é pequeno (cerca de 10%): as do mesmo leilão esperam pela mesma linha da
+  base de dados, e todas usam o mesmo líder do PostgreSQL. Aqui as réplicas servem sobretudo para
+  a disponibilidade.
+- Tudo correu num só portátil (6 CPU para o Docker), incluindo o k6: os valores servem para
+  comparar configurações, não para prever a capacidade em produção.
+- Os testes revelaram um problema no gateway, já corrigido: abria uma ligação nova por pedido.
+  Sob carga, alguns pedidos esperavam 1 a 3 segundos, e depois de passar de 1 para 3 réplicas uma
+  delas continuava a receber cerca de 80% dos pedidos. Com as ligações reutilizadas (`keepalive`), os
+  pedidos repartem-se por igual.
 
 ## Logging
 
