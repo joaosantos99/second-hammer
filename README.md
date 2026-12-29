@@ -125,8 +125,9 @@ secondhammer/
 ├── infra/                      configuração dos clusters RabbitMQ, PostgreSQL e MongoDB
 ├── docker-stack.yml            serviços do Docker Swarm
 ├── postman/                    coleção Postman
-├── scripts/                    construção das imagens e criação dos secrets
-└── docs/                       diagramas
+├── scripts/                    construção das imagens, criação dos secrets e testes
+├── tests/e2e/                  teste de ponta a ponta
+└── docs/                       diagrama de arquitetura (PNG e SVG editável)
 ```
 
 ## Executar com Docker Swarm
@@ -232,6 +233,10 @@ docker stack rm secondhammer
 A documentação do serviço de Leilões é gerada com swaggo a partir das anotações no código
 (`make docs` em `services/auctions-service`).
 
+Um token JWT continua válido até expirar (1 hora). Se a conta for suspensa ou eliminada entretanto,
+o `users-service` recusa-o de imediato, mas os outros serviços só validam a assinatura e o prazo,
+para não dependerem do `users-service` em cada pedido.
+
 ## Coleção Postman
 
 Importar `postman/secondhammer.postman_collection.json` e preencher a variável `adminPassword`
@@ -244,13 +249,23 @@ executar então as pastas 4 e 5.
 
 ## Testes
 
-As regras de licitação têm testes unitários e de integração (licitações simultâneas,
-prolongamento, fecho único e gravação dos eventos), em `services/auctions-service`:
+```sh
+./scripts/test.sh
+```
+
+Corre os testes de todos os serviços com um PostgreSQL e um MongoDB temporários em Docker, sem
+tocar na stack. Requer Node.js 22+ e Go 1.25+. Cobrem as regras de cada serviço, as permissões, os
+pedidos inválidos, os pedidos simultâneos (licitações, pagamentos, registos), a gravação dos
+eventos na outbox e os eventos repetidos ou fora de ordem.
+
+O teste de ponta a ponta percorre o caminho do registo à venda, através do gateway e com a stack a
+correr. Com `E2E_CLOSE=1` espera pelo fecho do leilão (cerca de 6 minutos), paga e envia:
 
 ```sh
-make test              # testes unitários, só com Go
-make test-integration  # todos, com um PostgreSQL temporário em Docker
+ADMIN_PASSWORD='...' E2E_CLOSE=1 node --test tests/e2e/flow.test.js
 ```
+
+Se o gateway não estiver na porta 8080, definir também `BASE_URL`.
 
 ## Logging
 
@@ -266,4 +281,3 @@ docker service logs -f secondhammer_auctions-service
 ## Próximos passos
 
 - Diagramas de sequência das operações principais e análise dos requisitos não funcionais.
-- Testes dos restantes serviços e de ponta a ponta.
